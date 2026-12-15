@@ -4,7 +4,7 @@ A browser-only eye tracker built with HTML + JavaScript. It uses a webcam (or a 
 [MediaPipe Face Landmarker](https://developers.google.com/mediapipe/solutions/vision/face_landmarker) iris landmarks.
 Nothing is uploaded: video is processed in the browser, and results are stored locally (IndexedDB) and downloaded as files.
 
-**▶ Live app:** `https://<your-user>.github.io/<repo>/` (GitHub Pages, served over https so the camera works)
+**▶ Live app:** https://cogneuro-rgb.github.io/webeye-tracker/ (GitHub Pages, served over https so the camera works)
 
 > ⚠️ Research / educational tool, **not a medical device**. Webcam tracking runs at 30–60 fps with ~1–2° accuracy, so it
 > misses low-amplitude or torsional nystagmus and under-estimates saccade velocity. Confirm findings clinically (VNG/VOG).
@@ -37,8 +37,11 @@ Nothing is uploaded: video is processed in the browser, and results are stored l
 2. **Camera & setup** → *Start camera*. Sit 50–70 cm away, face evenly lit, head still (a chin rest helps).
 3. (Optional) match the bank-card box and set viewing distance.
 4. **Calibrate** → *Start calibration* and look at each dot. Aim for validation accuracy < 2°.
-5. **Eye-movement tests** → run tests (Space / tap starts, Esc stops). Or **Heatmap viewer** for pictures / pages.
+5. **Eye-movement tests** → run tests (Space / tap starts; Esc or the ✕ Stop button stops). Or **Heatmap viewer** for pictures / pages.
 6. **Results & data** → review and download.
+
+Top bar: **◎ Gaze pointer** shows / hides a live gaze dot on the page (shortcut **G** toggles, **Esc** hides);
+**☀ / ☾** switches light and dark theme (remembered per browser).
 
 Phone as the camera: open the app on the phone itself (front camera), or use a phone-webcam app (Camo, DroidCam,
 Continuity Camera, Windows Phone Link) so the phone appears as a webcam in the *Source* list. Slow-motion phone videos of
