@@ -107,7 +107,7 @@ async function refreshCameraList() {
 
 $('btnCam').addEventListener('click', async () => {
   if (tracker.mode !== 'off') {
-    tracker.stop(); $('btnCam').textContent = 'Start camera'; $('videoHint').hidden = false; updateStatus(); return;
+    tracker.stop(); setGazePointer(false, { quiet: true }); $('btnCam').textContent = 'Start camera'; $('videoHint').hidden = false; updateStatus(); return;
   }
   const btn = $('btnCam'); btn.disabled = true;
   try {
@@ -164,14 +164,45 @@ function updateStatus() {
 }
 setInterval(updateStatus, 250);
 
-// page gaze cursor
+// page gaze cursor – switchable from the top bar, the Setup checkbox, G (toggle) and Esc (hide)
+let gazePtrOn = false;
+function setGazePointer(on, { quiet = false } = {}) {
+  if (on && tracker.mode === 'off') { on = false; if (!quiet) toast('Start the camera first – the gaze pointer needs live tracking.'); }
+  gazePtrOn = on;
+  $('chkShowGaze').checked = on;
+  const b = $('btnGazePtr');
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '◎ Gaze pointer: on' : '◎ Gaze pointer: off';
+  if (!on) $('pageGaze').hidden = true;
+  else if (!quiet) toast('Gaze pointer on – press <kbd>G</kbd> or <kbd>Esc</kbd>, or click the button at the top, to hide it.');
+}
+$('btnGazePtr').addEventListener('click', () => setGazePointer(!gazePtrOn));
+$('chkShowGaze').addEventListener('change', () => setGazePointer($('chkShowGaze').checked));
+addEventListener('keydown', (e) => {
+  if (stage.isOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !/^(checkbox|radio|range|button)$/.test(e.target.type || '');
+  if (e.key === 'Escape' && gazePtrOn) setGazePointer(false, { quiet: true });
+  else if ((e.key === 'g' || e.key === 'G') && !typing) setGazePointer(!gazePtrOn);
+});
 tracker.on((s) => {
-  if (!$('chkShowGaze').checked || stage.isOpen) { $('pageGaze').hidden = true; return; }
+  if (!gazePtrOn || stage.isOpen) { $('pageGaze').hidden = true; return; }
   const g = smoothGaze(s, innerWidth, innerHeight);
-  if (!g) return;
+  if (!g) { if (!s.face) $('pageGaze').hidden = true; return; } // keep position through blinks, hide when the face is lost
   $('pageGaze').hidden = false;
   $('pageGaze').style.transform = `translate(${g.x}px, ${g.y}px)`;
 });
+
+// ------------------------------------------------------------------ theme
+let lastCalPlot = null;
+function applyTheme(t, persist = true) {
+  document.documentElement.dataset.theme = t;
+  if (persist) try { localStorage.setItem('webeye.theme', t); } catch (e) { /* private mode */ }
+  $('btnTheme').textContent = t === 'light' ? '☾ Dark mode' : '☀ Light mode';
+  renderResults();
+  if (lastCalPlot) drawCalPlot($('calPlot'), ...lastCalPlot);
+}
+$('btnTheme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
+$('btnTheme').textContent = document.documentElement.dataset.theme === 'light' ? '☾ Dark mode' : '☀ Light mode';
 
 // ------------------------------------------------------------------ screen geometry
 function updateGeomUI() {
@@ -291,6 +322,7 @@ function showCalResult(fit, val, nGood, nAll) {
     const ic = { good: '✓', warning: '▲', critical: '✕' }[lvl];
     lines.push(`<div class="verdict ${lvl}"><span class="ic">${ic}</span><div>Validation accuracy <b>${val.accDeg.toFixed(1)}°</b> (${val.accPx.toFixed(0)} px), precision ${val.precDeg.toFixed(2)}°.
       ${lvl === 'good' ? 'Good for webcam tracking.' : lvl === 'warning' ? 'Usable; heatmaps will be blurry. Improve lighting / head stability and re-calibrate for better results.' : 'Poor – re-calibrate (check lighting, distance, head still).'}</div></div>`);
+    lastCalPlot = [val.pts, val.W, val.H];
     requestAnimationFrame(() => drawCalPlot($('calPlot'), val.pts, val.W, val.H));
   }
   $('calResult').innerHTML = lines.join('');

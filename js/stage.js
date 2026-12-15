@@ -19,6 +19,12 @@ export class Stage {
     this._onClick = () => { if (this._startResolve) this._startResolve(); };
     this._onFs = () => { if (this.isOpen && this.wasFullscreen && !document.fullscreenElement) this.abort(); };
     addEventListener('resize', () => this.isOpen && this.resize());
+    // visible Stop button – the only way out on touch screens without an Esc key
+    const btn = document.getElementById('stageClose');
+    if (btn) {
+      btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+      btn.addEventListener('click', (e) => { e.stopPropagation(); this.abort(); });
+    }
   }
 
   get W() { return this.canvas.clientWidth || innerWidth; }
@@ -84,7 +90,7 @@ export class Stage {
 
   // Shows a message and resolves when the user presses Space/Enter or taps. Returns false if aborted.
   waitStart(html) {
-    this.message(html + '<small>Press <b>Space</b> or tap to start · <b>Esc</b> to cancel</small>');
+    this.message(html + '<small>Press <b>Space</b> or tap to start · <b>Esc</b> or <b>✕ Stop</b> to cancel</small>');
     return new Promise(res => {
       this._startResolve = () => { this._startResolve = null; this.hideMsg(); res(!this.aborted); };
     });

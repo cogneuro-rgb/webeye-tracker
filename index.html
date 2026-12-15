@@ -6,6 +6,7 @@
 <title>WebEye – Webcam Eye Tracker &amp; Nystagmus Screen</title>
 <meta name="description" content="Browser-based webcam eye tracker: calibration, fixation / pursuit / saccade / OKN tests for nystagmus screening, and gaze heatmaps on images or web pages.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><ellipse cx='32' cy='32' rx='30' ry='18' fill='%23338ced'/><circle cx='32' cy='32' r='11' fill='%23111'/><circle cx='36' cy='28' r='3' fill='%23fff'/></svg>">
+<script>try{var t=localStorage.getItem('webeye.theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -22,6 +23,10 @@
     <span id="stCam" class="pill">camera off</span>
     <span id="stFace" class="pill">no face</span>
     <span id="stCal" class="pill warn">not calibrated</span>
+  </div>
+  <div class="topActions">
+    <button id="btnGazePtr" class="toggle" aria-pressed="false" title="Show or hide the live gaze pointer (shortcut: G; Esc hides it)">◎ Gaze pointer: off</button>
+    <button id="btnTheme" title="Switch between light and dark theme">☀ Light mode</button>
   </div>
 </header>
 
@@ -81,7 +86,7 @@
           <span id="estDist" class="muted"></span>
         </div>
         <div id="geomInfo" class="muted"></div>
-        <label class="chk"><input type="checkbox" id="chkShowGaze"> Show live gaze cursor on this page</label>
+        <label class="chk"><input type="checkbox" id="chkShowGaze"> Show live gaze cursor on this page <span class="muted">(also the “Gaze pointer” button at the top · <kbd>G</kbd> toggles, <kbd>Esc</kbd> hides)</span></label>
       </div>
 
       <div class="card tips">
@@ -309,6 +314,7 @@
   <canvas id="stageCanvas"></canvas>
   <div id="stageMsg"></div>
   <div id="stageGaze" class="gazeDot" hidden></div>
+  <button id="stageClose" type="button" title="Stop and close (Esc)">✕ Stop</button>
 </div>
 <div id="pageGaze" class="gazeDot" hidden></div>
 <div id="toast"></div>
