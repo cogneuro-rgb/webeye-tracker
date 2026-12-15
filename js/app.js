@@ -1,0 +1,692 @@
+// WebEye – application wiring.
+import { Tracker } from './tracker.js';
+import { Geometry, GazeModel, OneEuro, approxDeg, approxRaw, median } from './gaze.js';
+import { Stage } from './stage.js';
+import { buildFixation, buildPursuit, buildSaccade, buildOKN, runTest, analyseVideoFile } from './tests.js';
+import { analyse, prepare } from './analysis.js';
+import { makePlot, drawCalPlot } from './plots.js';
+import { renderHeatmap, recordReplay, detectFixations, baseSize, radiusPx } from './heatmap.js';
+import * as db from './store.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ------------------------------------------------------------------ core objects
+const tracker = new Tracker($('video'), $('overlay'));
+const geom = new Geometry();
+const model = new GazeModel();
+model.restore();
+const stage = new Stage();
+const results = [];
+
+const app = {
+  tracker, geom, model, stage,
+  settings: {},
+  subject: () => ({ id: $('subjId').value.trim(), age: $('subjAge').value, notes: $('subjNotes').value.trim() }),
+  gazeOf(s, W = innerWidth, H = innerHeight) {
+    if (!s || !s.face) return null;
+    if (model.calibrated) {
+      const g = model.predict(s), r = model.predictEye(s, 'R'), l = model.predictEye(s, 'L');
+      return { x: g.x, y: g.y, xR: r.x, yR: r.y, xL: l.x, yL: l.y };
+    }
+    const z = tracker.mode === 'sim' ? null : app.rawZero;
+    const a = (k) => approxDeg(s[k] - (z ? z[k] : 0));
+    return {
+      x: geom.pxX(a('H'), W), y: geom.pxY(a('V'), H),
+      xR: geom.pxX(a('HR'), W), yR: geom.pxY(a('VR'), H),
+      xL: geom.pxX(a('HL'), W), yL: geom.pxY(a('VL'), H),
+    };
+  },
+  moveStageGaze(s, W, H) {
+    const g = smoothGaze(s, W, H);
+    if (g) { stage.showGaze(true); stage.moveGaze(g.x, g.y); }
+  },
+  toast,
+};
+window.webeye = app; // handy for debugging in the console
+
+tracker.simMap = (x, y) => ({ H: approxRaw(geom.degX(x, innerWidth)), V: approxRaw(geom.degY(y, innerHeight)) });
+// In simulation mode a calibration maps the mouse exactly; keep the anatomical fallback otherwise.
+
+const fx = new OneEuro(0.8, 0.015), fy = new OneEuro(0.8, 0.015);
+function smoothGaze(s, W, H) {
+  const g = app.gazeOf(s, W, H);
+  if (!g || !s.valid) return null;
+  return { x: fx.filter(g.x, s.t), y: fy.filter(g.y, s.t) };
+}
+
+function toast(msg, ms = 4000) {
+  const t = $('toast');
+  t.innerHTML = msg; t.classList.add('show');
+  clearTimeout(toast._h); toast._h = setTimeout(() => t.classList.remove('show'), ms);
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+const slug = (s) => String(s || '').replace(/[^\w-]+/g, '_').slice(0, 40);
+const subjTag = () => slug(app.subject().id) || 'anon';
+
+// ------------------------------------------------------------------ tabs
+document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+function showTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === `tab-${name}`));
+  if (name === 'heatmap') redrawHeatmap();
+}
+
+// ------------------------------------------------------------------ settings
+function readSettings() {
+  app.settings = {
+    bg: $('stageBg').value, showGaze: $('chkShowGazeStage').checked, drift: $('chkDrift').checked, recordEye: $('chkRecordEye').checked,
+  };
+}
+['stageBg', 'chkShowGazeStage', 'chkDrift', 'chkRecordEye'].forEach(id => $(id).addEventListener('change', readSettings));
+readSettings();
+for (const id of ['subjId', 'subjAge', 'subjNotes']) {
+  $(id).value = localStorage.getItem('webeye.' + id) || '';
+  $(id).addEventListener('input', () => localStorage.setItem('webeye.' + id, $(id).value));
+}
+
+// ------------------------------------------------------------------ camera
+async function refreshCameraList() {
+  const cams = await Tracker.listCameras();
+  const sel = $('camSelect'), keep = sel.value;
+  [...sel.querySelectorAll('option[data-dev]')].forEach(o => o.remove());
+  cams.forEach((c, i) => {
+    if (!c.deviceId) return;
+    const o = document.createElement('option');
+    o.value = c.deviceId; o.dataset.dev = '1'; o.textContent = c.label || `Camera ${i + 1}`;
+    sel.insertBefore(o, sel.querySelector('option[value=sim]'));
+  });
+  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+}
+
+$('btnCam').addEventListener('click', async () => {
+  if (tracker.mode !== 'off') {
+    tracker.stop(); $('btnCam').textContent = 'Start camera'; $('videoHint').hidden = false; updateStatus(); return;
+  }
+  const btn = $('btnCam'); btn.disabled = true;
+  try {
+    tracker.mirrored = $('chkMirrorCam').checked;
+    await tracker.start($('camSelect').value, $('camRes').value, (m) => { $('videoHint').textContent = m; });
+    $('videoHint').hidden = tracker.mode === 'camera';
+    if (tracker.mode === 'sim') $('videoHint').innerHTML = 'Mouse simulation: the mouse pointer acts as your gaze.<br>Use it to try calibration, tests and heatmaps without a camera.';
+    btn.textContent = 'Stop camera';
+    if (tracker.mode === 'camera') refreshCameraList();
+  } catch (e) {
+    console.error(e);
+    $('videoHint').hidden = false;
+    $('videoHint').textContent = `Could not start: ${e.message || e.name}`;
+    toast(`Camera error: ${esc(e.message || e.name)}`);
+  } finally { btn.disabled = false; updateStatus(); }
+});
+$('chkMirrorCam').addEventListener('change', () => { tracker.mirrored = $('chkMirrorCam').checked; });
+navigator.mediaDevices?.addEventListener?.('devicechange', refreshCameraList);
+
+// live stats + status (4 Hz)
+const distHist = [];
+function updateStatus() {
+  const s = tracker.latest;
+  const camOn = tracker.mode !== 'off';
+  $('stCam').textContent = tracker.mode === 'sim' ? 'mouse simulation' : camOn ? `camera ${Math.round(tracker.fps)} fps` : 'camera off';
+  $('stCam').className = 'pill ' + (camOn ? (tracker.mode === 'sim' || tracker.fps >= 24 ? 'ok' : 'warn') : '');
+  const face = camOn && s && s.face && performance.now() / 1000 - (tracker.mode === 'sim' ? s.t : performance.now() / 1000) < 1;
+  $('stFace').textContent = !camOn ? 'no face' : !s?.face ? 'face not found' : s.blink ? 'blink / eyes closed' : 'face tracked';
+  $('stFace').className = 'pill ' + (!camOn ? '' : !s?.face ? 'bad' : s.blink ? 'warn' : 'ok');
+  const cal = model.calibrated;
+  $('stCal').textContent = cal ? `calibrated${model.m.meta?.accDeg ? ` (±${model.m.meta.accDeg.toFixed(1)}°)` : ''}` : 'not calibrated';
+  $('stCal').className = 'pill ' + (cal ? 'ok' : 'warn');
+  if (camOn && s) {
+    if (s.distCm) { distHist.push(s.distCm); if (distHist.length > 40) distHist.shift(); }
+    const base = model.m?.meta?.pose;
+    let move = '';
+    if (base && s.face && tracker.mode === 'camera') {
+      const dy = Math.abs(s.yaw - base.yaw), dp = Math.abs(s.pitch - base.pitch);
+      const dpos = Math.hypot(s.fx - base.fx, s.fy - base.fy) * 100;
+      move = `<div>Head vs calibration <b style="color:var(${dy > 5 || dp > 5 || dpos > 6 ? '--warning' : '--good'})">${dy.toFixed(1)}° yaw · ${dp.toFixed(1)}° pitch · ${dpos.toFixed(0)}% shift</b></div>`;
+    }
+    const f = (v, d = 3) => Number.isFinite(v) ? v.toFixed(d) : '–';
+    $('liveStats').innerHTML = `
+      <div>Frame rate <b>${Math.round(tracker.fps)} fps</b></div>
+      <div>Face <b>${s.face ? 'yes' : 'no'}</b></div>
+      <div>Eye opening <b>${f(s.open, 2)}</b>${s.blink ? ' <b style="color:var(--warning)">blink</b>' : ''}</div>
+      <div>Iris H / V <b>${f(s.H)} / ${f(s.V)}</b></div>
+      <div>≈ gaze <b>${f(approxDeg(s.H), 1)}° / ${f(approxDeg(s.V), 1)}°</b></div>
+      <div>Head yaw / pitch <b>${f(s.yaw, 1)}° / ${f(s.pitch, 1)}°</b></div>
+      <div>Distance ≈ <b>${distHist.length ? median(distHist).toFixed(0) + ' cm' : '–'}</b></div>
+      ${move}`;
+    $('estDist').textContent = distHist.length && tracker.mode === 'camera' ? `camera estimate ≈ ${median(distHist).toFixed(0)} cm` : '';
+  }
+}
+setInterval(updateStatus, 250);
+
+// page gaze cursor
+tracker.on((s) => {
+  if (!$('chkShowGaze').checked || stage.isOpen) { $('pageGaze').hidden = true; return; }
+  const g = smoothGaze(s, innerWidth, innerHeight);
+  if (!g) return;
+  $('pageGaze').hidden = false;
+  $('pageGaze').style.transform = `translate(${g.x}px, ${g.y}px)`;
+});
+
+// ------------------------------------------------------------------ screen geometry
+function updateGeomUI() {
+  const px = geom.pxPerMm * 85.6;
+  $('cardSlider').value = Math.round(px);
+  $('cardBox').style.width = `${px}px`;
+  $('viewDist').value = Math.round(geom.distMm / 10);
+  const wcm = screen.width / geom.pxPerMm / 10, hcm = screen.height / geom.pxPerMm / 10;
+  const half = Math.atan(screen.width / 2 / geom.pxPerMm / geom.distMm) * 180 / Math.PI;
+  $('geomInfo').innerHTML = `Screen ≈ ${wcm.toFixed(1)} × ${hcm.toFixed(1)} cm ${geom.cardDone ? '' : '<i>(nominal – card not matched)</i>'} · visual field ±${half.toFixed(0)}° horizontally · 1° ≈ ${geom.pxPerDeg().toFixed(0)} px`;
+}
+$('cardSlider').addEventListener('input', () => { geom.pxPerMm = $('cardSlider').value / 85.6; geom.cardDone = true; geom.save(); updateGeomUI(); });
+$('viewDist').addEventListener('change', () => { geom.distMm = Math.max(150, Number($('viewDist').value) * 10 || 550); geom.save(); updateGeomUI(); });
+$('btnUseEstDist').addEventListener('click', () => {
+  if (!distHist.length || tracker.mode !== 'camera') return toast('Start the camera first so the distance can be estimated from iris size.');
+  geom.distMm = median(distHist) * 10; geom.save(); updateGeomUI();
+  toast('Viewing distance set from the camera estimate (assumes ~60° webcam field of view; check with a tape measure if possible).');
+});
+updateGeomUI();
+
+// ------------------------------------------------------------------ calibration
+function requireTracking() {
+  if (tracker.mode === 'off') { toast('Start the camera (or mouse simulation) on the <b>Camera &amp; setup</b> tab first.'); showTab('setup'); return false; }
+  return true;
+}
+
+function calTargets(n) {
+  const a = 0.08, b = 0.92, m = 0.5;
+  const nine = [[m, m], [a, a], [m, a], [b, a], [a, m], [b, m], [a, b], [m, b], [b, b]];
+  if (n === 5) return [[m, m], [a, a], [b, a], [a, b], [b, b]];
+  if (n === 13) return [...nine, [0.29, 0.29], [0.71, 0.29], [0.29, 0.71], [0.71, 0.71]];
+  return nine;
+}
+
+async function collectAt(points, dwell, { predict = false } = {}) {
+  const W = stage.W, H = stage.H;
+  const out = [];
+  let prev = { x: W / 2, y: H / 2 };
+  const sz = Math.max(16, 0.8 * geom.pxPerDeg());
+  for (const [u, v] of points) {
+    const p = { x: u * W, y: v * H };
+    // glide to the next point (helps the eyes land), then shrink while recording
+    const r1 = await stage.run(0.45, (t) => {
+      const k = t / 0.45, e = k * k * (3 - 2 * k);
+      stage.clear(); stage.target(prev.x + (p.x - prev.x) * e, prev.y + (p.y - prev.y) * e, sz * 1.6);
+    });
+    if (r1.aborted) return null;
+    const buf = [];
+    const t0 = performance.now() / 1000;
+    const off = tracker.on((s) => { if (s.valid && s.t - t0 > 0.45) buf.push(s); });
+    const r2 = await stage.run(dwell, (t) => { stage.clear(); stage.target(p.x, p.y, sz * (1.6 - 0.9 * t / dwell)); });
+    off();
+    if (r2.aborted) return null;
+    const pick = (k) => median(buf.map(s => s[k]));
+    const rec = { x: p.x, y: p.y, n: buf.length, H: pick('H'), V: pick('V'), HR: pick('HR'), HL: pick('HL'), VR: pick('VR'), VL: pick('VL'),
+      yaw: pick('yaw'), pitch: pick('pitch'), fx: pick('fx'), fy: pick('fy') };
+    if (predict && buf.length) {
+      const gs = buf.map(s => app.gazeOf(s, W, H));
+      rec.gx = median(gs.map(g => g.x)); rec.gy = median(gs.map(g => g.y));
+      rec.sd = Math.sqrt(median(gs.map(g => (g.x - rec.gx) ** 2 + (g.y - rec.gy) ** 2)));
+    }
+    out.push(rec);
+    prev = p;
+  }
+  return out;
+}
+
+async function calibrate() {
+  if (!requireTracking()) return;
+  const n = Number($('calPoints').value), dwell = Number($('calDwell').value) || 1.6;
+  readSettings();
+  await stage.open({ bg: app.settings.bg, sim: tracker.mode === 'sim' });
+  const ok = await stage.waitStart('<b>Calibration</b><br>Look at the centre of each dot until it shrinks and moves on.<br>Keep your head still.');
+  if (!ok) return stage.close();
+  const pts = await collectAt(calTargets(n), dwell);
+  if (!pts) { stage.close(); return toast('Calibration cancelled.'); }
+  const good = pts.filter(p => p.n >= 4 && Number.isFinite(p.H));
+  if (good.length < 5) { stage.close(); return toast('Calibration failed: eyes were not tracked at enough points (check light / face visibility).'); }
+  const W = stage.W, H = stage.H;
+  const fit = model.fit(good, { W, H, n: good.length, when: new Date().toISOString(),
+    pose: { yaw: median(good.map(p => p.yaw)), pitch: median(good.map(p => p.pitch)), fx: median(good.map(p => p.fx)), fy: median(good.map(p => p.fy)) } });
+  model.save();
+  // quick validation on new points
+  const val = await validate(true);
+  stage.close();
+  showCalResult(fit, val, good.length, pts.length);
+}
+
+async function validate(alreadyOpen = false) {
+  if (!alreadyOpen) {
+    if (!requireTracking()) return;
+    if (!model.calibrated) return toast('Calibrate first.');
+    readSettings();
+    await stage.open({ bg: app.settings.bg, sim: tracker.mode === 'sim' });
+    const ok = await stage.waitStart('<b>Validation</b><br>Look at each dot again.');
+    if (!ok) return stage.close();
+  } else {
+    stage.message('Validation – keep looking at the dots'); await stage.sleep(0.9); stage.hideMsg();
+  }
+  const pts = await collectAt([[0.3, 0.3], [0.7, 0.3], [0.5, 0.5], [0.3, 0.7], [0.7, 0.7]], 1.3, { predict: true });
+  if (!alreadyOpen) stage.close();
+  if (!pts) return null;
+  const ppd = geom.pxPerDeg();
+  const errs = pts.filter(p => Number.isFinite(p.gx)).map(p => Math.hypot(p.gx - p.x, p.gy - p.y));
+  const val = { pts, W: stage.W, H: stage.H, accPx: errs.reduce((a, b) => a + b, 0) / errs.length, precPx: median(pts.map(p => p.sd).filter(Number.isFinite)) };
+  val.accDeg = val.accPx / ppd; val.precDeg = val.precPx / ppd;
+  if (model.m) { model.m.meta.accDeg = val.accDeg; model.save(); }
+  if (!alreadyOpen) showCalResult(null, val);
+  return val;
+}
+
+function showCalResult(fit, val, nGood, nAll) {
+  const lines = [];
+  if (fit) lines.push(`<div class="verdict good"><span class="ic">✓</span><div>Calibrated with ${nGood}/${nAll} points · fit residual ${fit.residualPx.toFixed(0)} px.</div></div>`);
+  if (val) {
+    const lvl = val.accDeg < 2 ? 'good' : val.accDeg < 4 ? 'warning' : 'critical';
+    const ic = { good: '✓', warning: '▲', critical: '✕' }[lvl];
+    lines.push(`<div class="verdict ${lvl}"><span class="ic">${ic}</span><div>Validation accuracy <b>${val.accDeg.toFixed(1)}°</b> (${val.accPx.toFixed(0)} px), precision ${val.precDeg.toFixed(2)}°.
+      ${lvl === 'good' ? 'Good for webcam tracking.' : lvl === 'warning' ? 'Usable; heatmaps will be blurry. Improve lighting / head stability and re-calibrate for better results.' : 'Poor – re-calibrate (check lighting, distance, head still).'}</div></div>`);
+    requestAnimationFrame(() => drawCalPlot($('calPlot'), val.pts, val.W, val.H));
+  }
+  $('calResult').innerHTML = lines.join('');
+  updateStatus();
+}
+
+$('btnCalibrate').addEventListener('click', calibrate);
+$('btnValidate').addEventListener('click', () => validate(false));
+$('btnClearCal').addEventListener('click', () => { model.reset(); model.save(); $('calResult').innerHTML = ''; updateStatus(); toast('Calibration cleared – using anatomical approximation.'); });
+
+$('btnGazeCheck').addEventListener('click', async () => {
+  if (!requireTracking()) return;
+  readSettings();
+  await stage.open({ bg: app.settings.bg, sim: tracker.mode === 'sim' });
+  const ok = await stage.waitStart('<b>Gaze check</b><br>Look at the targets – the pink ring shows the estimated gaze.<br>Lasts 60 s.');
+  if (!ok) return stage.close();
+  const W = stage.W, H = stage.H, sz = Math.max(14, 0.6 * geom.pxPerDeg());
+  const T = [[0.5, 0.5], [0.08, 0.08], [0.92, 0.08], [0.08, 0.92], [0.92, 0.92], [0.5, 0.08], [0.5, 0.92], [0.08, 0.5], [0.92, 0.5]];
+  await stage.run(60, () => {
+    stage.clear();
+    for (const [u, v] of T) stage.target(u * W, v * H, sz);
+    if (tracker.latest) app.moveStageGaze(tracker.latest, W, H);
+  });
+  stage.close();
+});
+
+// ------------------------------------------------------------------ tests
+const numList = (s) => String(s).split(/[,; ]+/).map(Number).filter(x => x > 0);
+function buildDef(kind, W, H) {
+  if (kind === 'fixation') {
+    const positions = [...document.querySelectorAll('#fixPositions input:checked')].map(i => i.value);
+    if (!positions.length) positions.push('centre');
+    return buildFixation(geom, W, H, { positions, dur: Number($('fixDur').value) || 12, ecc: Number($('fixEcc').value) || 20 });
+  }
+  if (kind === 'pursuit') return buildPursuit(geom, W, H, { freqs: numList($('purFreq').value).slice(0, 4) || [0.2], amp: Number($('purAmp').value) || 15, cycles: Number($('purCycles').value) || 4, axis: $('purAxis').value });
+  if (kind === 'saccade') return buildSaccade(geom, W, H, { n: Number($('sacN').value) || 24, amps: numList($('sacAmp').value).length ? numList($('sacAmp').value) : [10], axis: $('sacAxis').value, gap: $('sacGap').checked });
+  if (kind === 'okn') return buildOKN(geom, W, H, { speed: Number($('oknSpeed').value) || 20, period: Number($('oknPeriod').value) || 6, dur: Number($('oknDur').value) || 15, vert: $('oknVert').checked });
+}
+
+async function runKinds(kinds) {
+  if (!requireTracking()) return;
+  readSettings();
+  await stage.open({ bg: app.settings.bg, sim: tracker.mode === 'sim' });
+  if (model.calibrated && model.m.meta?.W && (Math.abs(model.m.meta.W - stage.W) > 30 || Math.abs(model.m.meta.H - stage.H) > 30))
+    toast('Screen size differs from calibration – re-calibrate for accurate results.', 6000);
+  if (!model.calibrated) toast('Not calibrated – using an anatomical approximation (amplitudes are estimates).', 5000);
+  const done = [];
+  for (let i = 0; i < kinds.length; i++) {
+    const def = buildDef(kinds[i], stage.W, stage.H);
+    const res = await runTest(app, def, { keepOpen: i < kinds.length - 1, alreadyOpen: true });
+    if (!res) break;
+    if (res.samples.length > 5) { await addResult(res); done.push(res); }
+    if (res.aborted) break;
+  }
+  stage.close();
+  if (done.length) { showTab('results'); document.getElementById(`res-${done[0].id}`)?.scrollIntoView({ behavior: 'smooth' }); }
+}
+document.querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', () => {
+  const k = b.dataset.run;
+  runKinds(k === 'battery' ? ['fixation', 'pursuit', 'saccade', 'okn'] : [k]);
+}));
+
+$('btnVid').addEventListener('click', async () => {
+  const f = $('vidFile').files[0];
+  if (!f) return toast('Choose a video file first.');
+  $('btnVid').disabled = true;
+  try {
+    const res = await analyseVideoFile(app, f, $('vidLabel').value.trim(), Number($('vidRate').value), (m) => { $('vidProgress').textContent = m; });
+    if (res.samples.filter(s => s.face).length < 20) toast('The face/eyes were not detected in this video. The whole face must be visible (MediaPipe needs a face, not an eye close-up).', 7000);
+    await addResult(res);
+    showTab('results');
+  } catch (e) { console.error(e); toast(esc(e.message)); $('vidProgress').textContent = e.message; }
+  finally { $('btnVid').disabled = false; }
+});
+
+// ------------------------------------------------------------------ results
+async function addResult(res, { persist = true } = {}) {
+  res.analysis = analyse(res);
+  results.unshift(res);
+  if (persist) { try { await db.put(res); } catch (e) { console.warn('IndexedDB save failed', e); } }
+  renderResults();
+}
+
+const ICON = { good: '✓', warning: '▲', critical: '✕', info: 'i' };
+function renderResults() {
+  $('resultCount').textContent = results.length;
+  const list = $('resultsList');
+  list.innerHTML = results.length ? '' : '<p class="muted center">No tests run yet.</p>';
+  for (const res of results) {
+    const a = res.analysis;
+    const el = document.createElement('article');
+    el.className = 'result'; el.id = `res-${res.id}`;
+    const subj = res.subject?.id ? ` · ${esc(res.subject.id)}` : '';
+    el.innerHTML = `
+      <header><h3>${esc(res.label)}</h3>
+        <span class="muted">${new Date(res.created).toLocaleString()}${subj} · ${Math.round(a.fs)} fps · ${res.calibrated ? 'calibrated' : 'uncalibrated (≈ degrees)'}${res.mode === 'sim' ? ' · <b>simulation</b>' : ''} · valid ${Math.round(a.quality.validFrac * 100)}%${res.aborted ? ' · stopped early' : ''}</span></header>
+      ${a.summary.map(v => `<div class="verdict ${v.level}"><span class="ic">${ICON[v.level] || ''}</span><div>${v.text}</div></div>`).join('')}
+      ${a.notes?.length ? `<ul class="notes">${a.notes.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}
+      ${a.tables.map(t => `<h4>${esc(t.title)}</h4><div class="tablewrap"><table class="metrics"><thead><tr>${t.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+        <tbody>${t.rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('')}
+      ${a.legend ? `<p class="hint">${a.legend}</p>` : ''}
+      <details class="plots" open><summary>Eye-position traces (${a.plots.length})</summary><div class="plotlist"></div></details>
+      <div class="row noprint">
+        <button data-act="csv">Samples (CSV)</button>
+        <button data-act="json">Result (JSON)</button>
+        ${res.eyeVideoBlob ? '<button data-act="vid">Eye video (WebM)</button>' : ''}
+        <button data-act="del">Delete</button>
+      </div>`;
+    list.append(el);
+    const D = prepare(res);
+    const pl = el.querySelector('.plotlist');
+    const details = el.querySelector('details');
+    const drawPlots = () => { if (pl.childElementCount) return; for (const p of a.plots) makePlot(pl, D, p, D.unit); };
+    if (results.indexOf(res) < 3) drawPlots(); else { details.open = false; details.addEventListener('toggle', drawPlots, { once: true }); }
+    el.querySelector('[data-act=csv]').onclick = () => download(new Blob([toCSV(res)], { type: 'text/csv' }), `webeye_${res.type}_${subjTag()}_${stamp()}.csv`);
+    el.querySelector('[data-act=json]').onclick = () => download(new Blob([JSON.stringify(stripRes(res), null, 1)], { type: 'application/json' }), `webeye_${res.type}_${subjTag()}_${stamp()}.json`);
+    const vb = el.querySelector('[data-act=vid]'); if (vb) vb.onclick = () => download(res.eyeVideoBlob, `webeye_eyes_${res.type}_${subjTag()}_${stamp()}.webm`);
+    el.querySelector('[data-act=del]').onclick = async () => { results.splice(results.indexOf(res), 1); await db.del(res.id).catch(() => {}); renderResults(); };
+  }
+  renderBatterySummary();
+}
+
+function renderBatterySummary() {
+  const latest = {};
+  for (const r of results) if (!latest[r.type]) latest[r.type] = r;
+  const items = Object.values(latest);
+  if (!items.length) { $('batterySummary').innerHTML = ''; return; }
+  const s = app.subject();
+  $('batterySummary').innerHTML = `
+    <p class="muted">Subject: <b>${esc(s.id || '—')}</b>${s.age ? `, age ${esc(s.age)}` : ''}${s.notes ? ` · ${esc(s.notes)}` : ''} · Summary of the latest run of each test:</p>
+    ${items.map(r => r.analysis.summary.filter(v => v.level !== 'good').map(v => `<div class="verdict ${v.level}"><span class="ic">${ICON[v.level]}</span><div><b>${esc(r.label)}:</b> ${v.text}</div></div>`).join('')
+      || `<div class="verdict good"><span class="ic">✓</span><div><b>${esc(r.label)}:</b> no abnormality flagged.</div></div>`).join('')}
+    <p class="disclaimer">Automated screening from webcam data – not diagnostic. Confirm abnormal findings clinically.</p>`;
+}
+
+function stripRes(res) {
+  const { eyeVideoBlob, eyeVideoUrl, ...rest } = res;
+  return rest;
+}
+
+function toCSV(res) {
+  const D = prepare(res);
+  const cols = ['t', 'segment', 'face', 'blink', 'valid', 'H_raw', 'V_raw', 'HR_raw', 'HL_raw', 'VR_raw', 'VL_raw', 'gaze_x_px', 'gaze_y_px', 'target_x_px', 'target_y_px',
+    'x_deg', 'y_deg', 'xR_deg', 'xL_deg', 'yR_deg', 'yL_deg', 'target_x_deg', 'target_y_deg', 'head_yaw', 'head_pitch'];
+  const f = (v, d = 4) => v == null || !Number.isFinite(v) ? '' : (+v).toFixed(d);
+  const lines = [cols.join(',')];
+  res.samples.forEach((s, i) => {
+    const sn = res.segments[s.seg]?.name || '';
+    lines.push([f(s.t), `"${sn.replace(/"/g, "'")}"`, s.face, s.blink, D.valid[i], f(s.H, 5), f(s.V, 5), f(s.HR, 5), f(s.HL, 5), f(s.VR, 5), f(s.VL, 5),
+      f(s.gx, 1), f(s.gy, 1), f(s.tx, 1), f(s.ty, 1), f(D.x[i], 3), f(D.y[i], 3), f(D.xR[i], 3), f(D.xL[i], 3), f(D.yR[i], 3), f(D.yL[i], 3), f(D.tx[i], 3), f(D.ty[i], 3), f(s.yaw, 1), f(s.pitch, 1)].join(','));
+  });
+  return lines.join('\n');
+}
+
+$('btnExportAll').addEventListener('click', () => {
+  if (!results.length) return toast('No results yet.');
+  download(new Blob([JSON.stringify({ app: 'WebEye', version: 1, exported: new Date().toISOString(), subject: app.subject(), results: results.map(stripRes) })], { type: 'application/json' }), `webeye_results_${subjTag()}_${stamp()}.json`);
+});
+$('resLoad').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text());
+    const arr = Array.isArray(j) ? j : j.results ? j.results : [j];
+    let n = 0;
+    for (const r of arr.reverse()) if (r.samples && r.segments) { if (!results.some(x => x.id === r.id)) { await addResult(r); n++; } }
+    toast(`Loaded ${n} result(s).`);
+  } catch (err) { toast('Could not read file: ' + esc(err.message)); }
+  e.target.value = '';
+});
+$('btnPrint').addEventListener('click', () => { showTab('results'); document.querySelectorAll('#resultsList details').forEach(d => { d.open = true; d.dispatchEvent(new Event('toggle')); }); setTimeout(() => print(), 400); });
+$('btnClearRes').addEventListener('click', async () => {
+  if (!results.length || !confirm('Delete all stored results from this browser? (Download them first if needed.)')) return;
+  results.length = 0; await db.clear().catch(() => {}); renderResults();
+});
+
+// ------------------------------------------------------------------ heatmap
+const hm = { img: null, src: null, session: null, tainted: false };
+
+function setStimulus(src, img = null, tainted = false) {
+  hm.src = src; hm.img = img; hm.tainted = tainted; hm.session = null;
+  $('btnHmStart').disabled = false;
+  $('hmSrcInfo').innerHTML = src.kind === 'image'
+    ? `Picture: <b>${esc(src.name)}</b> (${img.naturalWidth}×${img.naturalHeight})${tainted ? ' – loaded without CORS: heatmap can be viewed but the combined PNG may not be exportable.' : ''}`
+    : `Web page: <b>${esc(src.url)}</b> – shown in a frame. If it stays blank the site forbids embedding: upload a screenshot instead. Scrolling inside the page is not tracked.`;
+  redrawHeatmap();
+}
+
+$('hmFile').addEventListener('change', (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => setStimulus({ kind: 'image', name: f.name }, img);
+  img.onerror = () => toast('Could not open that image.');
+  img.src = URL.createObjectURL(f);
+  e.target.value = '';
+});
+
+function loadImg(url, cors) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    if (cors) img.crossOrigin = 'anonymous';
+    const to = setTimeout(() => rej(new Error('timeout')), 8000);
+    img.onload = () => { clearTimeout(to); res(img); };
+    img.onerror = () => { clearTimeout(to); rej(new Error('load error')); };
+    img.src = url;
+  });
+}
+$('btnHmUrl').addEventListener('click', async () => {
+  let url = $('hmUrl').value.trim();
+  if (!url) return;
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  const looksImg = /\.(png|jpe?g|gif|webp|svg|bmp|avif)(\?|#|$)/i.test(url);
+  try { const img = await loadImg(url, true); return setStimulus({ kind: 'image', name: url, url }, img); } catch {}
+  if (looksImg) {
+    try { const img = await loadImg(url, false); return setStimulus({ kind: 'image', name: url, url }, img, true); } catch {}
+    return toast('Could not load that image URL.');
+  }
+  setStimulus({ kind: 'url', url, name: url });
+});
+
+async function grabTabFrame(stream) {
+  const v = document.createElement('video');
+  v.srcObject = stream; v.muted = true; await v.play();
+  await new Promise(r => setTimeout(r, 400));
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  const img = new Image();
+  await new Promise(r => { img.onload = r; img.src = c.toDataURL('image/jpeg', 0.9); });
+  return img;
+}
+
+$('btnHmStart').addEventListener('click', async () => {
+  if (!hm.src || !requireTracking()) return;
+  if (!model.calibrated) toast('Tip: calibrate first – uncalibrated heatmaps are only approximate.', 5000);
+  readSettings();
+  const isUrl = hm.src.kind === 'url';
+  let capStream = null;
+  if (isUrl && $('hmCapture').checked && navigator.mediaDevices?.getDisplayMedia) {
+    try {
+      capStream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'browser' }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' });
+    } catch (e) { toast('Screen capture declined – the heatmap will be saved without the page image.'); }
+  }
+  await stage.open({ bg: '#000', sim: tracker.mode === 'sim' });
+  const W = stage.W, H = stage.H;
+  let rect;
+  if (isUrl) {
+    rect = { x: 0, y: 0, w: W, h: H };
+    stage.frame.hidden = false; stage.frame.style.pointerEvents = 'none'; stage.frame.src = hm.src.url;
+    stage.canvas.style.display = 'none';
+  } else {
+    const iw = hm.img.naturalWidth, ih = hm.img.naturalHeight, s = Math.min(W / iw, H / ih);
+    rect = { x: (W - iw * s) / 2, y: (H - ih * s) / 2, w: iw * s, h: ih * s };
+  }
+  const drawImg = () => { if (!isUrl) { stage.clear('#000'); stage.ctx.drawImage(hm.img, rect.x, rect.y, rect.w, rect.h); } };
+  drawImg();
+  const ok = await stage.waitStart(`<b>Free viewing</b><br>Look at the ${isUrl ? 'page' : 'picture'} naturally for ${$('hmDur').value} s.`);
+  if (!ok) { stage.canvas.style.display = ''; capStream?.getTracks().forEach(t => t.stop()); return stage.close(); }
+  const session = { version: 1, kind: 'heatmap', created: new Date().toISOString(), subject: app.subject(), source: { ...hm.src }, stage: { W, H }, rect,
+    pxPerDeg: geom.pxPerDeg(), calibrated: model.calibrated, mode: tracker.mode, samples: [] };
+  const t0 = performance.now() / 1000;
+  const off = tracker.on((s) => {
+    const g = app.gazeOf(s, W, H);
+    session.samples.push({ t: +(s.t - t0).toFixed(4), u: g ? +((g.x - rect.x) / rect.w).toFixed(5) : null, v: g ? +((g.y - rect.y) / rect.h).toFixed(5) : null, valid: s.valid && !!g ? 1 : 0 });
+  });
+  const live = $('hmLive').checked && !isUrl;
+  let lastLive = 0;
+  const liveCanvas = document.createElement('canvas');
+  await stage.run(Number($('hmDur').value) || 15, (t) => {
+    if (app.settings.showGaze && tracker.latest) app.moveStageGaze(tracker.latest, W, H);
+    if (live && t - lastLive > 0.5) {
+      lastLive = t;
+      renderHeatmap(liveCanvas, session, hm.img, { radiusDeg: Number($('hmRadius').value), opacity: Number($('hmOpacity').value), mode: 'samples', transparent: true });
+      drawImg(); stage.ctx.drawImage(liveCanvas, rect.x, rect.y, rect.w, rect.h);
+    }
+  });
+  off();
+  session.duration = session.samples.length ? session.samples[session.samples.length - 1].t : 0;
+  if (capStream) {
+    stage.showGaze(false); stage.hideMsg();
+    try { hm.img = await grabTabFrame(capStream); hm.tainted = false; session.captured = true; } catch (e) { console.warn(e); }
+    capStream.getTracks().forEach(t => t.stop());
+  }
+  stage.canvas.style.display = '';
+  stage.close();
+  hm.session = session;
+  showTab('heatmap');
+  redrawHeatmap();
+  toast(`Recorded ${session.samples.length} gaze samples.`);
+});
+
+function hmOpts() {
+  return { radiusDeg: Number($('hmRadius').value), opacity: Number($('hmOpacity').value), mode: $('hmMode').value, scan: $('hmScan').checked, hideImg: $('hmHideImg').checked };
+}
+function redrawHeatmap() {
+  const c = $('hmCanvas');
+  if (!hm.session) {
+    if (hm.img) { c.width = Math.min(1600, hm.img.naturalWidth); c.height = Math.round(c.width * hm.img.naturalHeight / hm.img.naturalWidth); c.getContext('2d').drawImage(hm.img, 0, 0, c.width, c.height); }
+    else { c.width = 800; c.height = 200; const g = c.getContext('2d'); g.fillStyle = '#9c9c9c'; g.font = '16px system-ui'; g.textAlign = 'center'; g.fillText(hm.src?.kind === 'url' ? 'Web page loaded – press Start viewing' : 'Load a picture or URL, then press Start viewing', 400, 100); }
+    $('hmStats').textContent = '';
+    return;
+  }
+  const S = hm.session;
+  const r = renderHeatmap(c, S, hm.img, hmOpts());
+  const valid = S.samples.filter(s => s.valid).length;
+  const inside = S.samples.filter(s => s.valid && s.u >= 0 && s.u <= 1 && s.v >= 0 && s.v <= 1).length;
+  const md = median(r.fix.map(f => f.dur));
+  $('hmStats').innerHTML = `${esc(S.source.name || S.source.url)} · ${S.duration.toFixed(1)} s · ${S.samples.length} samples (${Math.round(100 * valid / (S.samples.length || 1))}% valid, ${Math.round(100 * inside / (valid || 1))}% on stimulus) · ${r.fix.length} fixations${r.fix.length ? `, median ${Math.round(md * 1000)} ms` : ''} · ${S.calibrated ? 'calibrated' : 'uncalibrated – approximate'}${S.source.kind === 'url' && !hm.img ? ' · no page screenshot' : ''}`;
+}
+['hmRadius', 'hmOpacity', 'hmMode', 'hmScan', 'hmHideImg'].forEach(id => $(id).addEventListener('input', redrawHeatmap));
+
+const hmName = () => `webeye_heatmap_${subjTag()}_${slug((hm.session?.source.name || '').split('/').pop())}_${stamp()}`;
+function needSession() { if (!hm.session) { toast('Record a viewing session first (or open a saved one).'); return false; } return true; }
+$('btnHmPng').addEventListener('click', () => {
+  if (!needSession()) return;
+  redrawHeatmap();
+  try { $('hmCanvas').toBlob(b => b ? download(b, hmName() + '.png') : toast('Export failed.'), 'image/png'); }
+  catch (e) { toast('This picture was loaded from another site without CORS permission, so the browser blocks exporting it. Saving the heatmap layer only.'); $('btnHmPngOnly').click(); }
+});
+$('btnHmPngOnly').addEventListener('click', () => {
+  if (!needSession()) return;
+  const c = document.createElement('canvas');
+  const { w, h } = baseSize(hm.session, hm.img);
+  renderHeatmap(c, hm.session, { naturalWidth: w, naturalHeight: h, width: w, height: h }, { ...hmOpts(), transparent: true });
+  c.toBlob(b => download(b, hmName() + '_layer.png'), 'image/png');
+});
+$('btnHmCsv').addEventListener('click', () => {
+  if (!needSession()) return;
+  const S = hm.session, { w, h } = baseSize(S, hm.img);
+  const fix = detectFixations(S.samples, w, h, radiusPx(S, w, 1.5));
+  const fixOf = (t) => fix.findIndex(f => t >= f.t0 && t <= f.t1);
+  const lines = ['t,u,v,x_img_px,y_img_px,valid,fixation_id'];
+  for (const s of S.samples) {
+    const fi = s.valid ? fixOf(s.t) : -1;
+    lines.push([s.t, s.u ?? '', s.v ?? '', Number.isFinite(s.u) ? (s.u * w).toFixed(1) : '', Number.isFinite(s.v) ? (s.v * h).toFixed(1) : '', s.valid, fi >= 0 ? fi + 1 : ''].join(','));
+  }
+  lines.push('', 'fixation_id,u,v,x_img_px,y_img_px,start_s,end_s,duration_ms');
+  fix.forEach((f, i) => lines.push([i + 1, f.u.toFixed(5), f.v.toFixed(5), (f.u * w).toFixed(1), (f.v * h).toFixed(1), f.t0.toFixed(3), f.t1.toFixed(3), Math.round(f.dur * 1000)].join(',')));
+  download(new Blob([lines.join('\n')], { type: 'text/csv' }), hmName() + '.csv');
+});
+$('btnHmJson').addEventListener('click', () => {
+  if (!needSession()) return;
+  const S = { ...hm.session };
+  if (hm.img) {
+    try {
+      const c = document.createElement('canvas'), k = Math.min(1, 1600 / hm.img.naturalWidth);
+      c.width = Math.round(hm.img.naturalWidth * k); c.height = Math.round(hm.img.naturalHeight * k);
+      c.getContext('2d').drawImage(hm.img, 0, 0, c.width, c.height);
+      S.imageDataUrl = c.toDataURL('image/jpeg', 0.88);
+      S.imageSize = { w: hm.img.naturalWidth, h: hm.img.naturalHeight };
+    } catch { /* tainted */ }
+  }
+  S.settings = hmOpts();
+  download(new Blob([JSON.stringify(S)], { type: 'application/json' }), hmName() + '.json');
+});
+$('hmSession').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const S = JSON.parse(await f.text());
+    if (S.kind !== 'heatmap') throw new Error('not a WebEye heatmap session');
+    let img = null;
+    if (S.imageDataUrl) {
+      img = await loadImg(S.imageDataUrl, false);
+      if (S.imageSize) { // restore original dimensions for consistent radii
+        const c = document.createElement('canvas'); c.width = S.imageSize.w; c.height = S.imageSize.h;
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        img = await loadImg(c.toDataURL('image/jpeg', 0.92), false);
+      }
+    }
+    hm.src = S.source; hm.img = img; hm.session = S; hm.tainted = false;
+    if (S.settings) { $('hmRadius').value = S.settings.radiusDeg; $('hmOpacity').value = S.settings.opacity; $('hmMode').value = S.settings.mode; $('hmScan').checked = S.settings.scan; }
+    $('hmSrcInfo').innerHTML = `Opened saved session: <b>${esc(S.source?.name || S.source?.url)}</b> recorded ${new Date(S.created).toLocaleString()}${S.subject?.id ? ` (${esc(S.subject.id)})` : ''}.`;
+    $('btnHmStart').disabled = !(S.source?.kind === 'url' || img);
+    redrawHeatmap();
+  } catch (err) { toast('Could not open session: ' + esc(err.message)); }
+  e.target.value = '';
+});
+$('btnHmVideo').addEventListener('click', async () => {
+  if (!needSession()) return;
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return toast('Video recording is not supported in this browser (try Chrome, Edge or Firefox).');
+  const b = $('btnHmVideo'); b.disabled = true;
+  try {
+    const blob = await recordReplay($('hmCanvas'), hm.session, hm.tainted ? null : hm.img, hmOpts(), (p) => { b.textContent = `Recording… ${Math.round(p * 100)}%`; });
+    download(blob, hmName() + (blob.type.includes('mp4') ? '.mp4' : '.webm'));
+  } catch (e) { console.error(e); toast('Recording failed: ' + esc(e.message)); }
+  finally { b.disabled = false; b.textContent = 'Record replay video (WebM)'; redrawHeatmap(); }
+});
+
+// ------------------------------------------------------------------ startup
+(async () => {
+  try {
+    const stored = await db.all();
+    stored.sort((a, b) => a.created.localeCompare(b.created));
+    for (const r of stored) await addResult(r, { persist: false });
+  } catch (e) { console.warn('No stored results', e); }
+  renderResults();
+  redrawHeatmap();
+  if (model.calibrated) $('calResult').innerHTML = `<div class="verdict warning"><span class="ic">▲</span><div>A previous calibration (${new Date(model.m.meta?.when || Date.now()).toLocaleString()}) was restored. Re-calibrate if you moved, changed screens or lighting.</div></div>`;
+  if (!window.isSecureContext) toast('Camera access needs https:// or localhost.', 8000);
+})();

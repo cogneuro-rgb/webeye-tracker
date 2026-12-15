@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WebEye – Webcam Eye Tracker &amp; Nystagmus Screen</title>
+<meta name="description" content="Browser-based webcam eye tracker: calibration, fixation / pursuit / saccade / OKN tests for nystagmus screening, and gaze heatmaps on images or web pages.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><ellipse cx='32' cy='32' rx='30' ry='18' fill='%23338ced'/><circle cx='32' cy='32' r='11' fill='%23111'/><circle cx='36' cy='28' r='3' fill='%23fff'/></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">◉</span> WebEye <small>webcam eye tracker</small></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="setup">1 · Camera &amp; setup</button>
+    <button class="tab-btn" data-tab="calibrate">2 · Calibrate</button>
+    <button class="tab-btn" data-tab="tests">3 · Eye-movement tests</button>
+    <button class="tab-btn" data-tab="heatmap">4 · Heatmap viewer</button>
+    <button class="tab-btn" data-tab="results">5 · Results &amp; data <span id="resultCount" class="badge">0</span></button>
+  </nav>
+  <div class="status">
+    <span id="stCam" class="pill">camera off</span>
+    <span id="stFace" class="pill">no face</span>
+    <span id="stCal" class="pill warn">not calibrated</span>
+  </div>
+</header>
+
+<main>
+<!-- ============ SETUP ============ -->
+<section id="tab-setup" class="tab active">
+  <div class="grid2">
+    <div class="card">
+      <h2>Camera</h2>
+      <div class="row">
+        <label>Source
+          <select id="camSelect">
+            <option value="user">Front / default webcam</option>
+            <option value="environment">Rear camera (phone)</option>
+            <option value="sim">Mouse simulation (no camera – demo)</option>
+          </select>
+        </label>
+        <label>Resolution
+          <select id="camRes">
+            <option value="1280x720">1280×720</option>
+            <option value="1920x1080">1920×1080</option>
+            <option value="640x480">640×480 (fast)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <button id="btnCam" class="primary">Start camera</button>
+        <label class="chk"><input type="checkbox" id="chkMirrorCam"> Camera image is already mirrored (some virtual / phone-webcam apps)</label>
+      </div>
+      <div class="videoWrap" id="videoWrap">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div class="videoHint" id="videoHint">Camera preview appears here.<br>Face the screen, keep your head still, light your face from the front.</div>
+      </div>
+      <div class="stats" id="liveStats"></div>
+      <p class="hint">Phone as webcam: open this page on the phone itself (front camera), or use a phone-webcam app (Camo, DroidCam, Continuity Camera, Phone Link) – it then appears in the <b>Source</b> list.</p>
+    </div>
+
+    <div class="col">
+      <div class="card">
+        <h2>Subject</h2>
+        <div class="row">
+          <label>ID / initials <input id="subjId" placeholder="e.g. P-001"></label>
+          <label>Age <input id="subjAge" type="number" min="0" max="120" style="width:5em"></label>
+        </div>
+        <label>Notes <textarea id="subjNotes" rows="2" placeholder="medication, symptoms, side tested…"></textarea></label>
+      </div>
+
+      <div class="card">
+        <h2>Screen geometry <span class="opt">optional – improves degree measurements</span></h2>
+        <p class="hint">Hold a standard bank / ID card (85.6 mm wide) against the screen and drag the slider until the box matches its width.</p>
+        <div class="cardBox" id="cardBox"><span>85.6 mm card</span></div>
+        <input type="range" id="cardSlider" min="150" max="800" value="324" style="width:100%">
+        <div class="row">
+          <label>Viewing distance (cm) <input id="viewDist" type="number" min="15" max="200" value="55" style="width:5em"></label>
+          <button id="btnUseEstDist">Use camera estimate</button>
+          <span id="estDist" class="muted"></span>
+        </div>
+        <div id="geomInfo" class="muted"></div>
+        <label class="chk"><input type="checkbox" id="chkShowGaze"> Show live gaze cursor on this page</label>
+      </div>
+
+      <div class="card tips">
+        <h2>Tips for good tracking</h2>
+        <ul>
+          <li>Even, frontal light on the face; avoid a bright window behind you.</li>
+          <li>Camera at eye level, ~50–70 cm away. Glasses OK if no strong glare.</li>
+          <li>Keep the head still (a chin rest or resting elbows helps). Re-calibrate if you move.</li>
+          <li>Webcams run at 30–60 fps: fine nystagmus (&lt;1°) and saccade velocities are under-estimated.</li>
+        </ul>
+        <p class="disclaimer">Research / educational tool – <b>not a medical device</b>. Findings must be confirmed clinically (bedside exam, VNG/VOG).</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CALIBRATE ============ -->
+<section id="tab-calibrate" class="tab">
+  <div class="grid2">
+    <div class="card">
+      <h2>Gaze calibration</h2>
+      <p>Dots appear one by one in full screen. <b>Look at the centre of each dot</b> until it disappears – keep your head still. Calibration maps iris position to screen position. Without it, an anatomical approximation is used (OK for nystagmus beat detection, poor for heatmaps).</p>
+      <div class="row">
+        <label>Points
+          <select id="calPoints">
+            <option value="5">5 points (quick)</option>
+            <option value="9" selected>9 points</option>
+            <option value="13">13 points (best)</option>
+          </select>
+        </label>
+        <label>Dwell per point (s) <input id="calDwell" type="number" value="1.6" min="0.8" max="4" step="0.1" style="width:4.5em"></label>
+      </div>
+      <div class="row">
+        <button id="btnCalibrate" class="primary">Start calibration</button>
+        <button id="btnValidate">Validate accuracy</button>
+        <button id="btnClearCal">Clear</button>
+      </div>
+      <div id="calResult" class="result-box"></div>
+    </div>
+    <div class="card">
+      <h2>Check the gaze cursor</h2>
+      <p>Open a full-screen check page: a dot follows your gaze, with targets at the corners and centre.</p>
+      <button id="btnGazeCheck">Open gaze check</button>
+      <p class="hint">Press <kbd>Esc</kbd> to leave any full-screen task.</p>
+      <canvas id="calPlot" class="plot" height="220"></canvas>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TESTS ============ -->
+<section id="tab-tests" class="tab">
+  <div class="card">
+    <div class="row between">
+      <h2>Eye-movement tests</h2>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="chkRecordEye"> Also record eye video (.webm)</label>
+        <label class="chk"><input type="checkbox" id="chkShowGazeStage"> Show gaze dot during tests</label>
+        <label class="chk"><input type="checkbox" id="chkDrift" checked> Drift-correct at start</label>
+        <label>Background
+          <select id="stageBg">
+            <option value="#c8c8c8">Light grey (better camera image)</option>
+            <option value="#5a5a5a">Mid grey</option>
+            <option value="#101010">Dark</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <p class="hint">Each test runs full screen: press <kbd>Space</kbd> / tap to begin, <kbd>Esc</kbd> to stop early (data so far is kept).</p>
+  </div>
+
+  <div class="testgrid">
+    <div class="card test">
+      <h3>Fixation &amp; gaze holding <span class="tag">nystagmus</span></h3>
+      <p>Hold gaze on a target at centre and eccentric positions. Detects jerk nystagmus (fast-phase direction, beat rate, slow-phase velocity), pendular oscillation and square-wave jerks; checks Alexander's law and gaze-evoked patterns.</p>
+      <div class="chips" id="fixPositions">
+        <label><input type="checkbox" value="centre" checked> Centre</label>
+        <label><input type="checkbox" value="left" checked> Left</label>
+        <label><input type="checkbox" value="right" checked> Right</label>
+        <label><input type="checkbox" value="up"> Up</label>
+        <label><input type="checkbox" value="down"> Down</label>
+        <label><input type="checkbox" value="centre2"> Centre again (rebound)</label>
+        <label><input type="checkbox" value="blank"> Blank screen (fixation removed)</label>
+      </div>
+      <div class="row">
+        <label>Seconds each <input id="fixDur" type="number" value="12" min="4" max="60" style="width:4em"></label>
+        <label>Eccentricity (°) <input id="fixEcc" type="number" value="20" min="5" max="40" style="width:4em"></label>
+      </div>
+      <button class="primary" data-run="fixation">Run fixation test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Smooth pursuit</h3>
+      <p>Follow a dot moving sinusoidally. Measures pursuit gain (eye / target velocity), lag and catch-up saccades.</p>
+      <div class="row">
+        <label>Frequencies (Hz) <input id="purFreq" value="0.2, 0.4" style="width:7em"></label>
+        <label>Amplitude (°) <input id="purAmp" type="number" value="15" min="3" max="30" style="width:4em"></label>
+      </div>
+      <div class="row">
+        <label>Cycles <input id="purCycles" type="number" value="4" min="2" max="10" style="width:4em"></label>
+        <label>Direction
+          <select id="purAxis"><option value="h">Horizontal</option><option value="v">Vertical</option><option value="hv" selected>Horizontal + vertical</option></select>
+        </label>
+      </div>
+      <button class="primary" data-run="pursuit">Run pursuit test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Saccades</h3>
+      <p>Look at the dot as fast and accurately as possible when it jumps. Measures latency, gain (dysmetria), peak velocity and a per-eye velocity ratio (INO screen).</p>
+      <div class="row">
+        <label>Jumps <input id="sacN" type="number" value="24" min="6" max="80" style="width:4em"></label>
+        <label>Amplitudes (°) <input id="sacAmp" value="10, 20" style="width:6em"></label>
+      </div>
+      <div class="row">
+        <label>Direction
+          <select id="sacAxis"><option value="h" selected>Horizontal</option><option value="v">Vertical</option><option value="hv">Both</option></select>
+        </label>
+        <label class="chk"><input type="checkbox" id="sacGap"> Gap paradigm (200 ms)</label>
+      </div>
+      <button class="primary" data-run="saccade">Run saccade test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Optokinetic (OKN)</h3>
+      <p>Look at the moving stripes (don't track one stripe deliberately). Measures OKN beat rate, slow-phase velocity/gain and left-right asymmetry.</p>
+      <div class="row">
+        <label>Speed (°/s) <input id="oknSpeed" type="number" value="20" min="5" max="60" style="width:4em"></label>
+        <label>Stripe period (°) <input id="oknPeriod" type="number" value="6" min="1" max="20" style="width:4em"></label>
+      </div>
+      <div class="row">
+        <label>Seconds each <input id="oknDur" type="number" value="15" min="5" max="60" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="oknVert"> Add up / down</label>
+      </div>
+      <button class="primary" data-run="okn">Run OKN test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Full battery</h3>
+      <p>Runs fixation → pursuit → saccades → OKN with the settings above (≈ 4–5 min). A short rest screen appears between tests.</p>
+      <button class="primary" data-run="battery">Run full battery</button>
+    </div>
+
+    <div class="card test">
+      <h3>Analyse a video <span class="tag">phone slow-mo OK</span></h3>
+      <p>Upload a recording of the face (both eyes visible, phone held still – e.g. recorded on a phone during a bedside exam). Iris motion is analysed for nystagmus in approximate degrees.</p>
+      <input type="file" id="vidFile" accept="video/*">
+      <div class="row">
+        <label>Label <input id="vidLabel" placeholder="e.g. right gaze" style="width:9em"></label>
+        <label>Playback rate
+          <select id="vidRate"><option value="1">1× </option><option value="0.5" selected>0.5× (more frames)</option><option value="0.25">0.25×</option></select>
+        </label>
+      </div>
+      <button class="primary" id="btnVid">Analyse video</button>
+      <div id="vidProgress" class="muted"></div>
+      <video id="vidEl" playsinline muted class="vidPreview" hidden></video>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HEATMAP ============ -->
+<section id="tab-heatmap" class="tab">
+  <div class="card">
+    <h2>Gaze heatmap on a picture or web page</h2>
+    <div class="row">
+      <label class="filebtn">Upload picture <input type="file" id="hmFile" accept="image/*"></label>
+      <span class="muted">or</span>
+      <input id="hmUrl" placeholder="https://… image or web page URL" style="flex:1;min-width:14em">
+      <button id="btnHmUrl">Load URL</button>
+      <label class="filebtn">Open saved session (.json) <input type="file" id="hmSession" accept=".json,application/json"></label>
+    </div>
+    <div class="row">
+      <label>View for (s) <input id="hmDur" type="number" value="15" min="3" max="300" style="width:4.5em"></label>
+      <label class="chk"><input type="checkbox" id="hmLive"> Show live heatmap while viewing</label>
+      <label class="chk"><input type="checkbox" id="hmCapture" checked> Web pages: capture screenshot for saving (asks to share this tab)</label>
+      <button id="btnHmStart" class="primary" disabled>Start viewing</button>
+    </div>
+    <p class="hint" id="hmSrcInfo">No stimulus loaded. Many web sites refuse to be embedded (X-Frame-Options) – if a page stays blank, save a screenshot of it and upload that as a picture.</p>
+  </div>
+
+  <div class="card">
+    <div class="row between">
+      <div class="row">
+        <label>Radius (°) <input id="hmRadius" type="range" min="0.5" max="5" step="0.1" value="1.8"></label>
+        <label>Opacity <input id="hmOpacity" type="range" min="0.1" max="1" step="0.05" value="0.65"></label>
+        <label>Weight
+          <select id="hmMode"><option value="samples">All gaze samples</option><option value="fix">Fixations only</option></select>
+        </label>
+        <label class="chk"><input type="checkbox" id="hmScan"> Scan-path</label>
+        <label class="chk"><input type="checkbox" id="hmHideImg"> Heatmap only</label>
+      </div>
+      <div class="row">
+        <button id="btnHmPng">Save picture + heatmap (PNG)</button>
+        <button id="btnHmPngOnly">Heatmap layer (PNG)</button>
+        <button id="btnHmCsv">Gaze data (CSV)</button>
+        <button id="btnHmJson">Save session (JSON)</button>
+        <button id="btnHmVideo">Record replay video (WebM)</button>
+      </div>
+    </div>
+    <div class="hmWrap"><canvas id="hmCanvas"></canvas></div>
+    <div id="hmStats" class="muted"></div>
+  </div>
+</section>
+
+<!-- ============ RESULTS ============ -->
+<section id="tab-results" class="tab">
+  <div class="card">
+    <div class="row between">
+      <h2>Results</h2>
+      <div class="row">
+        <button id="btnExportAll">Download all results (JSON)</button>
+        <label class="filebtn">Load results (JSON) <input type="file" id="resLoad" accept=".json,application/json"></label>
+        <button id="btnPrint">Print / PDF report</button>
+        <button id="btnClearRes">Clear</button>
+      </div>
+    </div>
+    <div id="batterySummary"></div>
+  </div>
+  <div id="resultsList"><p class="muted center">No tests run yet.</p></div>
+</section>
+</main>
+
+<!-- ============ FULL-SCREEN STAGE ============ -->
+<div id="stage" hidden>
+  <iframe id="stageFrame" hidden referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+  <canvas id="stageCanvas"></canvas>
+  <div id="stageMsg"></div>
+  <div id="stageGaze" class="gazeDot" hidden></div>
+</div>
+<div id="pageGaze" class="gazeDot" hidden></div>
+<div id="toast"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
