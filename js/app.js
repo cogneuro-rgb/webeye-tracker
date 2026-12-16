@@ -223,17 +223,42 @@ function applyTheme(t, persist = true) {
 $('btnTheme').addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
 $('btnTheme').textContent = document.documentElement.dataset.theme === 'light' ? '☾ Dark mode' : '☀ Light mode';
 
+// ------------------------------------------------------------------ phone mode
+// Phones: touch screen and a small screen. CSS px per mm is ~6 on phones (vs the 96-dpi nominal 3.8), and the
+// viewing distance is shorter, so use phone defaults until the card / distance steps are done.
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+if (PHONE) {
+  document.documentElement.classList.add('phone');
+  if (!localStorage.getItem('webeye.geom')) { geom.pxPerMm = 6.2; geom.distMm = 350; geom.save(); }
+}
+// tests whose targets lie well to the side: suggest landscape on a phone held in portrait
+const WIDE = new Set(['fixation', 'saccade', 'pursuit', 'okn', 'antisaccade', 'mot', 'hintsnys', 'lateropulsion', 'diplopia', 'gaze9', 'otr']);
+function phoneHint(kinds) {
+  if (!PHONE || innerWidth >= innerHeight) return;
+  if (!kinds.some(k => WIDE.has(k) && !(k === 'gaze9' && $('g9Mode').value === 'camera'))) return;
+  const half = Math.atan(innerWidth / 2 / geom.pxPerMm / geom.distMm) * 180 / Math.PI;
+  toast(`Phone in portrait: targets reach only ±${half.toFixed(0)}° sideways. For wider targets stop now (✕), turn the phone to landscape and start again.`, 7000);
+}
+addEventListener('stage-rotated', () => toast('The screen was rotated, so the test stopped (the data so far are kept). Turn the phone the way you want it before you start a test.', 8000));
+
 // ------------------------------------------------------------------ screen geometry
+// The card's long edge (85.6 mm) does not fit across a phone held upright – use the short edge (54 mm) there.
+const cardMM = () => (innerWidth < geom.pxPerMm * 85.6 + 40 ? 53.98 : 85.6);
 function updateGeomUI() {
-  const px = geom.pxPerMm * 85.6;
+  const mm = cardMM();
+  const px = geom.pxPerMm * mm;
   $('cardSlider').value = Math.round(px);
   $('cardBox').style.width = `${px}px`;
+  $('cardLabel').textContent = mm < 60 ? 'card – short edge (54 mm)' : '85.6 mm card';
+  $('cardHint').textContent = mm < 60 ? 'Hold a standard bank / ID card upright against the screen and drag the slider until the box matches its SHORT edge (54 mm).'
+    : 'Hold a standard bank / ID card (85.6 mm wide) against the screen and drag the slider until the box matches its width.';
   $('viewDist').value = Math.round(geom.distMm / 10);
   const wcm = screen.width / geom.pxPerMm / 10, hcm = screen.height / geom.pxPerMm / 10;
   const half = Math.atan(screen.width / 2 / geom.pxPerMm / geom.distMm) * 180 / Math.PI;
   $('geomInfo').innerHTML = `Screen ≈ ${wcm.toFixed(1)} × ${hcm.toFixed(1)} cm ${geom.cardDone ? '' : '<i>(nominal – card not matched)</i>'} · visual field ±${half.toFixed(0)}° horizontally · 1° ≈ ${geom.pxPerDeg().toFixed(0)} px`;
 }
-$('cardSlider').addEventListener('input', () => { geom.pxPerMm = $('cardSlider').value / 85.6; geom.cardDone = true; geom.save(); updateGeomUI(); });
+$('cardSlider').addEventListener('input', () => { geom.pxPerMm = $('cardSlider').value / cardMM(); geom.cardDone = true; geom.save(); updateGeomUI(); });
+addEventListener('resize', () => updateGeomUI());
 $('viewDist').addEventListener('change', () => { geom.distMm = Math.max(150, Number($('viewDist').value) * 10 || 550); geom.save(); updateGeomUI(); });
 $('btnUseEstDist').addEventListener('click', () => {
   if (!distHist.length || tracker.mode !== 'camera') return toast('Start the camera first so the distance can be estimated from iris size.');
@@ -414,6 +439,7 @@ function buildDef(kind, W, H) {
 
 async function runKinds(kinds, { after } = {}) {
   if (!requireTracking()) return [];
+  phoneHint(kinds);
   readSettings();
   await stage.open({ bg: app.settings.bg, sim: tracker.mode === 'sim' });
   if (model.calibrated && model.m.meta?.W && (Math.abs(model.m.meta.W - stage.W) > 30 || Math.abs(model.m.meta.H - stage.H) > 30))
@@ -475,6 +501,7 @@ $('btnVid').addEventListener('click', async () => {
 
 async function runInteractive(fn, opts, post) {
   readSettings();
+  if (fn === runOTR) phoneHint(['otr']);
   const res = await fn(app, opts);
   if (!res) return;
   post?.(res);
@@ -495,6 +522,7 @@ $('btnOTR').addEventListener('click', () => {
 
 $('btnDiplopia').addEventListener('click', async () => {
   readSettings();
+  phoneHint(['diplopia']);
   const res = await runDiplopia(app, { redEye: 'L', ecc: Number($('dpEcc').value) || 15, lines: $('dpLines').checked });
   if (!res) return;
   await addResult(res);

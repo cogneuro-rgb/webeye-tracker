@@ -112,6 +112,23 @@ Notes and limits for these modules:
 Top bar: **◎ Gaze pointer** shows / hides a live gaze dot on the page (shortcut **G** toggles, **Esc** hides);
 **☀ / ☾** switches light and dark theme (remembered per browser).
 
+### On a phone
+
+The app runs in a phone browser (Chrome on Android, Safari on iPhone). On a small touch screen it switches to a compact
+layout (scrolling tabs, larger buttons, a *Using a phone* card at the top of the setup tab):
+
+* Put the phone on a **stand** at eye level, 30–40 cm away. A hand-held phone moves and spoils the measurements.
+* Do the bank-card step once (on a narrow screen the card's **short edge**, 54 mm, is matched) and set the distance.
+  Until then the app assumes a typical phone screen at 35 cm.
+* The visual field is small: about ±5° across a portrait phone, ±11° in landscape. For tests with targets to the side
+  (fixation, saccades, pursuit, 9 positions with targets, diplopia chart, HINTS nystagmus) the app suggests turning the
+  phone to **landscape**. Rotating the phone *during* a test stops it (data so far are kept).
+* The screen is kept awake during a test where the browser allows it; on Android the orientation is locked while the test
+  is full screen (iPhone Safari has no true full screen).
+* Best suited to a phone: pupil reflex & anisocoria, ptosis, blink rate, cover test, lateropulsion, head impulse,
+  9 positions in *camera* mode, nystagmus video. Frame rate on older phones may be 15–30 fps, which limits saccade
+  measures.
+
 Phone as the camera: open the app on the phone itself (front camera), or use a phone-webcam app (Camo, DroidCam,
 Continuity Camera, Windows Phone Link) so the phone appears as a webcam in the *Source* list. Slow-motion phone videos of
 the face can be analysed with *Analyse a video*.

@@ -18,7 +18,14 @@ export class Stage {
     };
     this._onClick = () => { if (this._startResolve) this._startResolve(); };
     this._onFs = () => { if (this.isOpen && this.wasFullscreen && !document.fullscreenElement) this.abort(); };
-    addEventListener('resize', () => this.isOpen && this.resize());
+    // a test is laid out for the screen it started on: rotating the phone mid-test stops it
+    addEventListener('resize', () => {
+      if (!this.isOpen) return;
+      if (this.openLandscape != null && (this.W > this.H) !== this.openLandscape && !this.aborted) {
+        this.rotated = true; this.abort(); dispatchEvent(new Event('stage-rotated'));
+      }
+      this.resize();
+    });
     // visible Stop button – the only way out on touch screens without an Esc key
     const btn = document.getElementById('stageClose');
     if (btn) {
@@ -45,10 +52,15 @@ export class Stage {
         await new Promise(r => setTimeout(r, 350)); // let the layout settle
       } catch (e) { /* iOS Safari etc.: fixed overlay fills the viewport */ }
     } else if (document.fullscreenElement) this.wasFullscreen = true;
+    // keep the orientation (Android, in full screen) and the screen awake during tests
+    try { if (this.wasFullscreen && screen.orientation?.lock) await screen.orientation.lock(screen.orientation.type).catch(() => {}); } catch { /* not supported */ }
+    try { this.wake = navigator.wakeLock ? await navigator.wakeLock.request('screen') : null; } catch { this.wake = null; }
     addEventListener('keydown', this._onKey);
     this.el.addEventListener('pointerdown', this._onClick);
     document.addEventListener('fullscreenchange', this._onFs);
     this.resize();
+    this.rotated = false;
+    this.openLandscape = this.W > this.H;
     this.clear();
   }
 
@@ -63,6 +75,9 @@ export class Stage {
     this.el.removeEventListener('pointerdown', this._onClick);
     document.removeEventListener('fullscreenchange', this._onFs);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    try { screen.orientation?.unlock?.(); } catch { /* not supported */ }
+    this.wake?.release?.().catch(() => {}); this.wake = null;
+    this.openLandscape = null;
     this._startResolve = null;
   }
 

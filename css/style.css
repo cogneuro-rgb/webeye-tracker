@@ -191,3 +191,48 @@ details summary { cursor: pointer; color: var(--text-secondary); }
   :root { --text-secondary: #333; --border: #bbb; --text-primary: #000; }
 }
 @media (max-width: 1500px) { .brand small { display: none; } }
+
+/* ---------------- phones / small screens */
+.phoneOnly { display: none; }
+html.phone .phoneOnly { display: block; }
+html.phone .notPhone { display: none !important; }
+.phoneTips ul { margin: .3rem 0; padding-left: 1.2rem; }
+.phoneTips li { margin: .15rem 0; }
+@media (max-width: 760px), (max-height: 500px) {
+  body { font-size: 15px; overflow-x: hidden; }
+  label { max-width: 100%; flex-wrap: wrap; }
+  label > select, label > input:not([type=checkbox]):not([type=radio]) { max-width: 100%; min-width: 0; }
+  select { max-width: 100%; text-overflow: ellipsis; }
+  .row > * { min-width: 0; max-width: 100%; }
+  .topbar { position: static; padding: .45rem .6rem; gap: .4rem .5rem; }
+  .brand { font-size: 1rem; order: 1; }
+  .brandLogo { height: 26px; }
+  .topActions { order: 2; margin-left: auto; }
+  .topActions button { font-size: .75rem; padding: .25rem .5rem; min-height: 32px; }
+  .status { order: 3; flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; min-height: 1.6rem; }
+  .status::-webkit-scrollbar { display: none; }
+  .pill { flex: 0 0 auto; white-space: nowrap; }
+  .pill { font-size: .7rem; }
+  .tabs { order: 4; flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; gap: .2rem; padding-bottom: .1rem; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn { padding: .4rem .6rem; font-size: .85rem; flex: 0 0 auto; }
+  main { padding: .5rem; }
+  .card, .result { padding: .75rem; margin-bottom: .75rem; }
+  .testgrid { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  input, select, textarea { font-size: 16px; }   /* stops iOS zooming into fields */
+  button, select { min-height: 40px; }
+  .row { gap: .45rem .6rem; }
+  .test > button, .battery > button { width: 100%; margin-top: .4rem; }
+  .sectionTitle { font-size: 1.1rem; }
+  #stageMsg { font-size: 1rem; padding: 1rem 1.1rem; width: 94%; max-height: 88vh; overflow-y: auto; }
+  #stageClose { opacity: .7; font-size: .95rem; padding: .45rem .9rem; }
+  table.metrics { font-size: .8rem; }
+  table.metrics th, table.metrics td { padding: .25rem .35rem; }
+  canvas.plot { height: 180px; }
+}
+@media (max-height: 500px) and (min-width: 600px) {
+  /* phone in landscape: one compact row for brand, tabs and buttons */
+  .tabs { order: 2; flex: 1 1 auto; }
+  .topActions { order: 3; margin-left: 0; }
+  .status { order: 4; }
+}

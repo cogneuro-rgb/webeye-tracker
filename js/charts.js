@@ -26,7 +26,7 @@ const alpha = (hex, a) => (/^#[0-9a-f]{6}$/i.test(hex) ? hex + Math.round(a * 25
 export async function renderFigure(canvas, res, fig, opts = {}) {
   const pal = opts.pal || themePal();
   const dpr = opts.dpr || Math.min(2, devicePixelRatio || 1);
-  if (fig.kind === 'series') return drawSeries(canvas, fig, pal, opts.width || Math.max(480, canvas.parentElement?.clientWidth || 900), dpr);
+  if (fig.kind === 'series') return drawSeries(canvas, fig, pal, opts.width || Math.max(300, canvas.parentElement?.clientWidth || 900), dpr);
   if (fig.kind === 'gaze9') return drawGaze9(canvas, res, pal, dpr);
   if (fig.kind === 'gaze9map') return drawGaze9Map(canvas, fig, pal, dpr);
   if (fig.kind === 'hess') return drawHess(canvas, res, pal, dpr);

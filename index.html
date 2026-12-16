@@ -25,7 +25,7 @@
     <span id="stCal" class="pill warn">not calibrated</span>
   </div>
   <div class="topActions">
-    <button id="btnGazePtr" class="toggle" aria-pressed="false" title="Show or hide the live gaze pointer (shortcut: G; Esc hides it)">◎ Gaze pointer: off</button>
+    <button id="btnGazePtr" class="toggle notPhone" aria-pressed="false" title="Show or hide the live gaze pointer (shortcut: G; Esc hides it)">◎ Gaze pointer: off</button>
     <button id="btnTheme" title="Switch between light and dark theme">☀ Light mode</button>
   </div>
 </header>
@@ -33,6 +33,16 @@
 <main>
 <!-- ============ SETUP ============ -->
 <section id="tab-setup" class="tab active">
+  <div class="card phoneOnly phoneTips">
+    <h2>Using a phone</h2>
+    <ul>
+      <li>Put the phone on a <b>stand</b> (or lean it against something) at eye level, <b>30–40 cm</b> away – a hand-held phone moves and spoils the measurements. Keep it in the same position for calibration and the tests.</li>
+      <li>Do the <b>screen size</b> step below once (card against the screen) and set the distance – degrees depend on it.</li>
+      <li>Turn the phone to <b>landscape</b> before starting tests with targets to the side (fixation, saccades, pursuit, 9 positions with targets, diplopia chart, HINTS nystagmus). Do not rotate it during a test – the test stops.</li>
+      <li>Screen brightness to maximum, light the face from the front, and allow the front camera.</li>
+      <li>Best on a phone: pupil reflex &amp; anisocoria, ptosis, blink rate, cover test, lateropulsion, head impulse (phone on a stand), 9 positions in <i>camera</i> mode, nystagmus video. Targets far to the side are limited by the small screen.</li>
+    </ul>
+  </div>
   <div class="grid2">
     <div class="card">
       <h2>Camera</h2>
@@ -77,8 +87,8 @@
 
       <div class="card">
         <h2>Screen geometry <span class="opt">optional – improves degree measurements</span></h2>
-        <p class="hint">Hold a standard bank / ID card (85.6 mm wide) against the screen and drag the slider until the box matches its width.</p>
-        <div class="cardBox" id="cardBox"><span>85.6 mm card</span></div>
+        <p class="hint" id="cardHint">Hold a standard bank / ID card (85.6 mm wide) against the screen and drag the slider until the box matches its width.</p>
+        <div class="cardBox" id="cardBox"><span id="cardLabel">85.6 mm card</span></div>
         <input type="range" id="cardSlider" min="150" max="800" value="324" style="width:100%">
         <div class="row">
           <label>Viewing distance (cm) <input id="viewDist" type="number" min="15" max="200" value="55" style="width:5em"></label>
