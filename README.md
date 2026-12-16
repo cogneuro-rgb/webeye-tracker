@@ -16,8 +16,9 @@ Nothing is uploaded: video is processed in the browser, and results are stored l
 | **1 · Camera & setup** | Choose camera (webcam, phone front/rear, virtual phone-webcam apps, or *mouse simulation* to try it without a camera). Live iris overlay, frame rate, blink detection, head pose and camera-estimated viewing distance. Optional screen geometry: match a bank card (85.6 mm) to get true px/mm, and set the viewing distance, so everything is reported in degrees. |
 | **2 · Calibrate** | 5 / 9 / 13-point full-screen gaze calibration (quadratic ridge regression of iris position → screen), automatic 5-point validation with accuracy and precision in degrees, and a live gaze-check screen. Optional: without calibration an anatomical approximation is used. |
 | **3 · Eye-movement tests** | **Fixation / gaze holding** at centre, left, right, up, down, return to centre (rebound) and blank screen (fixation removed). **Smooth pursuit** (sinusoidal, configurable Hz/amplitude, horizontal and vertical). **Saccades** (random-amplitude steps, optional gap paradigm). **OKN** (moving stripes, left/right and optionally up/down). **Full battery**, and **video analysis** of an uploaded face recording (e.g. phone video). Optional eye-video recording during tests and drift correction before each test. |
+| **3 · Clinical examination modules** (same tab) | Nine-position gaze with a labelled photo grid, pupillary light reflex, fatigable ptosis, VOR, convergence, red-cyan diplopia chart, antisaccades, blink rate, multiple-object tracking, and a stand-alone nystagmus video recorder. See below. |
 | **4 · Heatmap viewer** | Upload a picture or enter an image / web-page URL, view it full screen while gaze is recorded, then see the heatmap (all samples or fixation-weighted), numbered scan-path and fixation statistics. Save **picture + heatmap PNG**, heatmap layer PNG, gaze + fixation CSV, a **session JSON** (with the picture embedded, re-openable later) and an animated **replay video (WebM)** of the gaze building up the heatmap. For web pages, the tab can be screen-captured at the end so the heatmap can be saved over the page. |
-| **5 · Results & data** | Automatic interpretation for every test, metrics tables, interactive eye-position traces (both eyes + each eye, target, detected fast phases), CSV/JSON export, eye-video download, print/PDF report. |
+| **5 · Results & data** | Automatic interpretation for every test, metrics tables, interactive eye-position traces (both eyes + each eye, target, detected fast phases), figures (photo grid, Hess/Lancaster chart, pupil and lid traces) with *Save PNG*, CSV/JSON export, eye-video download. **All metrics (CSV)** exports every result in one long-format table; **PDF summary report** builds a multi-page PDF (cover summary + one page per test with verdicts, tables, figures and traces). |
 
 ### What the analysis reports
 
@@ -30,6 +31,31 @@ Nothing is uploaded: video is processed in the browser, and results are stored l
 * **Saccades** — latency, gain (hypo-/hypermetria), final position error, peak velocity, adduction/abduction velocity ratio
   between the eyes (INO screen; needs ≥ 60 fps to be meaningful).
 * **OKN** — beat rate, slow-phase velocity and gain per stimulus direction, left/right and up/down asymmetry.
+
+### Clinical examination modules
+
+| Module | Procedure | Output |
+|---|---|---|
+| **9 positions of gaze** | Target at centre and the 8 cardinal/oblique positions (eccentricity and hold time adjustable). | **Labelled PNG photo grid** of the eyes in the 9 positions (examiner's view, yoke muscles per position), excursion map, horizontal/vertical excursion per eye and position, likely under-acting muscle(s), incomitance, lid aperture, gaze-evoked nystagmus per position. |
+| **Pupillary light reflex** | Dark adaptation (dark screen), then repeated full-screen **white flashes**. Photosensitivity warning shown first. | Baseline/minimum pupil (≈ mm), constriction %, latency, max constriction velocity, 75 % recovery time, anisocoria in dark vs light, averaged response figure. |
+| **Fatigable ptosis** | Sustained up-gaze (adjustable, default 60 s) between baseline and recovery phases. | MRD1-like lid height (≈ mm) per eye over time, **ptosis onset time** (drop ≥ 1.5 mm sustained, or ≥ 1 mm for 2 s), slope, Cogan lid-twitch on return to primary gaze, drift of gaze, blinks. |
+| **VOR** | Fixate a target while turning the head side-to-side (or nodding) to a metronome; voice/beep cues. | Slow-phase VOR gain (eye vs head velocity) per direction, asymmetry, catch-up saccade rate. |
+| **Convergence** | Alternate between a far dot and the tip of the nose (voice cues). | Convergence amplitude per eye, asymmetry, how long convergence is held, near pupil response. |
+| **Diplopia chart (red-cyan)** | Red-cyan glasses; the subject places a line seen by one eye over a line seen by the other in 9 positions (mouse/touch/keys, with tilt), then with glasses swapped. | Hess/Lancaster-style chart for each eye, deviation in degrees and prism dioptres, torsion, under-/over-acting muscles, chart-point CSV. |
+| **Antisaccades** | Look to the *opposite* side of a flashed cue (optional gap and practice trials). | Error rate (age-adjusted threshold), correct antisaccade latency, error correction rate. |
+| **Blink rate** | Rest (look at the screen) and/or talking condition. | Blinks per minute vs norms, inter-blink interval, prolonged blinks/closures, incomplete closure per eye. |
+| **Multiple-object tracking** | Several identical creatures move around; follow the one highlighted at the start, then click it. | Time gaze stayed on the target, distractor capture, answer accuracy per trial. |
+| **Nystagmus video** | Record a zoomed, de-rotated video of both eyes with a live eye-position trace strip. | WebM/MP4 download, plus a result with nystagmus analysis. Any test can also record the zoomed eye video (*Eye video* setting). |
+
+Notes and limits for these modules:
+
+* Pupil size is measured from the visible-light camera image. Dark-brown irises often have too little pupil/iris contrast,
+  so measurements may be missing (the result says how many frames were measurable). An infrared camera works best. RAPD
+  (swinging flashlight) cannot be tested from a screen.
+* Lid and pupil values in mm assume an 11.7 mm iris diameter; treat them as approximate and compare within a subject.
+* The VOR test is a visually-enhanced VOR (the target stays visible), so a poor VOR is partly compensated by pursuit;
+  head-impulse testing is not possible with a webcam.
+* *Mouse simulation* mode lets you try every module, but its numbers (and warnings) don't mean anything clinically.
 
 ## Using it
 
@@ -69,7 +95,14 @@ js/tracker.js     camera + MediaPipe iris features, blink, head pose, distance
 js/gaze.js        screen geometry, calibration regression, One-Euro filter
 js/stage.js       full-screen stimulus stage
 js/tests.js       stimulus definitions, recording runner, video analysis
+js/clinical.js    clinical modules (9-gaze, PLR, ptosis, VOR, convergence, diplopia, antisaccade, blink, MOT)
+js/pupil.js       pupil size from the camera image
+js/eyecrop.js     eye crops for the photo grid, zoomed eye-video recorder
+js/audio.js       beeps and spoken cues
 js/analysis.js    saccade / nystagmus / pursuit / OKN analysis
+js/analysis2.js   analysis of the clinical modules
+js/charts.js      figures (photo grid, gaze map, Hess chart, series)
+js/report.js      metrics CSV and PDF report
 js/plots.js       trace plots
 js/heatmap.js     heatmap density, fixations, scan-path, replay video
 js/store.js       IndexedDB persistence
@@ -79,7 +112,9 @@ js/app.js         wiring
 ## Data formats
 
 * **Samples CSV** — per frame: time, segment, blink/validity, raw iris features (`H`,`V` = iris offset in eye-widths, per
-  eye), gaze px, target px, gaze/target in degrees (binocular and per eye), head yaw/pitch.
+  eye), gaze px, target px, gaze/target in degrees (binocular and per eye), head yaw/pitch, lid opening and MRD1 (≈ mm)
+  per eye, pupil (≈ mm) when measured.
+* **Metrics CSV** — one row per measure: test, type, date, subject id, age, section, item, measure, value.
 * **Result JSON** — the raw samples, segment timing and the analysis output; can be re-loaded in *Results*.
 * **Heatmap session JSON** — gaze samples normalised to the stimulus (0–1), stimulus rectangle, px/degree, picture as data URL.
 
@@ -88,5 +123,6 @@ Sign conventions: + horizontal = subject's right, + vertical = down.
 ## Credits
 
 Face/iris landmarks: Google MediaPipe Tasks Vision (Apache-2.0), loaded from jsDelivr / Google Storage.
+PDF export: [jsPDF](https://github.com/parallax/jsPDF) (MIT), loaded from jsDelivr when a PDF is first made.
 
 MIT licence.

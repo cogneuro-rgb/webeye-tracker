@@ -1,7 +1,16 @@
 // Lightweight canvas trace plots with a hover crosshair read-out.
 import { indexRange } from './analysis.js';
 
-const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+let PAL = null;   // fixed palette while rendering an export image
+const css = (v) => (PAL && PAL[v]) || getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+// Off-screen copy of a trace plot (light palette) for PNG / PDF export.
+export function plotImage(D, spec, unit, pal, w = 1000, h = 300) {
+  const c = document.createElement('canvas');
+  PAL = pal;
+  try { render(c, null, D, spec, unit, spec.kind !== 'fix' && spec.kind !== 'okn', null, w, h, 2); } finally { PAL = null; }
+  return c;
+}
 
 export function makePlot(container, D, spec, unit) {
   const box = document.createElement('div');
@@ -30,9 +39,9 @@ export function makePlot(container, D, spec, unit) {
   return c;
 }
 
-function render(c, tip, D, spec, unit, showT, hoverX) {
-  const dpr = Math.min(2, devicePixelRatio || 1);
-  const Wc = c.clientWidth, Hc = c.clientHeight;
+function render(c, tip, D, spec, unit, showT, hoverX, w0, h0, dpr0) {
+  const dpr = dpr0 || Math.min(2, devicePixelRatio || 1);
+  const Wc = w0 || c.clientWidth, Hc = h0 || c.clientHeight;
   if (!Wc) return;
   c.width = Wc * dpr; c.height = Hc * dpr;
   const g = c.getContext('2d');
@@ -102,7 +111,7 @@ function render(c, tip, D, spec, unit, showT, hoverX) {
   const dur = spec.t1 - spec.t0, tstep = niceStep(dur / 8);
   for (let s = 0; s <= dur + 1e-9; s += tstep) g.fillText(`${fmt(s)} s`, tx(spec.t0 + s), Hc - B + 8);
   // hover
-  if (hoverX != null && hoverX > L && hoverX < Wc - R) {
+  if (tip && hoverX != null && hoverX > L && hoverX < Wc - R) {
     const t = spec.t0 + (hoverX - L) / (Wc - L - R) * (spec.t1 - spec.t0);
     let best = -1, bd = Infinity;
     for (let i = i0; i < i1; i++) { const d = Math.abs(D.t[i] - t); if (d < bd) { bd = d; best = i; } }

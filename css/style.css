@@ -121,6 +121,15 @@ main { padding: 1rem; max-width: 1400px; margin: 0 auto; }
 .hmWrap { background: var(--hm-bg); border-radius: 8px; overflow: auto; text-align: center; min-height: 200px; }
 #hmCanvas { max-width: 100%; height: auto; display: inline-block; }
 
+/* clinical modules */
+.sectionTitle { margin: 1.4rem 0 .7rem; font-size: 1.2rem; }
+.nvPreview { width: 100%; margin-top: .5rem; background: #000; border-radius: 6px; aspect-ratio: 16 / 9; }
+button.small { font-size: .8rem; padding: .2rem .55rem; }
+.figbox { margin: .7rem 0; }
+.figbox h4 { margin: .2rem 0; font-size: .9rem; color: var(--text-secondary); font-weight: 500; }
+canvas.figure { display: block; max-width: 100%; height: auto; border-radius: 6px; background: var(--surface-1); border: 1px solid var(--border); }
+canvas.figure.wide { width: 100%; }
+
 /* results */
 .result { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; margin-bottom: 1rem; }
 .result header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; align-items: baseline; }
@@ -170,5 +179,6 @@ details summary { cursor: pointer; color: var(--text-secondary); }
   #tab-results { display: block !important; }
   .result, .card { border-color: #999; background: #fff; break-inside: avoid; }
   .verdict { background: #eee; }
+  .figbox { break-inside: avoid; }
   :root { --text-secondary: #333; --border: #bbb; --text-primary: #000; }
 }

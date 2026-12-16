@@ -142,7 +142,13 @@
     <div class="row between">
       <h2>Eye-movement tests</h2>
       <div class="row">
-        <label class="chk"><input type="checkbox" id="chkRecordEye"> Also record eye video (.webm)</label>
+        <label>Eye video
+          <select id="selEyeVideo" title="Record a video during each test – attached to its result">
+            <option value="off">off</option>
+            <option value="eyes">zoomed eyes + trace (nystagmus)</option>
+            <option value="full">full camera image</option>
+          </select>
+        </label>
         <label class="chk"><input type="checkbox" id="chkShowGazeStage"> Show gaze dot during tests</label>
         <label class="chk"><input type="checkbox" id="chkDrift" checked> Drift-correct at start</label>
         <label>Background
@@ -244,6 +250,144 @@
       <video id="vidEl" playsinline muted class="vidPreview" hidden></video>
     </div>
   </div>
+
+  <h2 class="sectionTitle">Clinical examination modules</h2>
+  <div class="testgrid">
+    <div class="card test">
+      <h3>9 positions of gaze <span class="tag">photo grid</span></h3>
+      <p>The dot visits the centre and 8 positions. Measures how far each eye moves (underacting muscle, incomitance, lid aperture) and makes a <b>labelled PNG grid of eye photographs</b> in the 9 positions (examiner's view).</p>
+      <div class="row">
+        <label>Seconds each <input id="g9Dur" type="number" value="3" min="2" max="10" step="0.5" style="width:4em"></label>
+        <label>Eccentricity (°) <input id="g9Ecc" type="number" value="20" min="8" max="40" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="g9Photo" checked> Photographs</label>
+      </div>
+      <p class="hint">A larger screen or sitting closer (35–45 cm) gives wider gaze angles.</p>
+      <button class="primary" data-run="gaze9">Run 9-position test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Pupillary light reflex <span class="tag">white flash</span></h3>
+      <p>Dark screen, then full-screen white flashes. Measures pupil size in dark and light, constriction %, latency, constriction velocity and re-dilation, and anisocoria.</p>
+      <div class="row">
+        <label>Flashes <input id="plrN" type="number" value="4" min="1" max="10" style="width:4em"></label>
+        <label>Flash (s) <input id="plrFlash" type="number" value="1" min="0.2" max="3" step="0.1" style="width:4em"></label>
+        <label>Dark interval (s) <input id="plrInt" type="number" value="6" min="3" max="15" style="width:4em"></label>
+        <label>Dark adaptation (s) <input id="plrAdapt" type="number" value="10" min="3" max="60" style="width:4em"></label>
+      </div>
+      <p class="hint">⚠ Not for people with photosensitive epilepsy. Works best with light-coloured irises; dim room, face lit from the front.</p>
+      <button class="primary" data-run="plr">Run light-reflex test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Fatigable ptosis <span class="tag">myasthenia</span></h3>
+      <p>Sustained up-gaze while the upper-lid position (MRD1 ≈ mm) of each eye is tracked. Reports the <b>ptosis onset time</b>, lid drop, slope, lid asymmetry and a possible Cogan lid twitch.</p>
+      <div class="row">
+        <label>Up-gaze (s) <input id="ptDur" type="number" value="60" min="20" max="240" style="width:4.5em"></label>
+        <label>Target height (°) <input id="ptUp" type="number" value="25" min="5" max="40" style="width:4em"></label>
+      </div>
+      <button class="primary" data-run="ptosis">Run ptosis test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Vestibulo-ocular reflex <span class="tag">head movement</span></h3>
+      <p>Keep looking at the dot while turning the head side-to-side and nodding up-down with a metronome. Measures VOR gain (eye vs head), asymmetry and catch-up saccades.</p>
+      <div class="row">
+        <label>Direction
+          <select id="vorAxis"><option value="h">Side to side</option><option value="v">Up and down</option><option value="hv" selected>Both</option></select>
+        </label>
+        <label>Pace
+          <select id="vorFreq"><option value="0.5">0.5 Hz (slow)</option><option value="1" selected>1 Hz</option><option value="1.5">1.5 Hz</option><option value="2">2 Hz (fast)</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <label>Seconds each <input id="vorDur" type="number" value="20" min="8" max="60" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="vorSound" checked> Metronome beeps</label>
+        <label class="chk"><input type="checkbox" id="vorVoice" checked> Spoken instructions</label>
+      </div>
+      <button class="primary" data-run="vor">Run VOR test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Convergence <span class="tag">near / far</span></h3>
+      <p>Alternate between the dot and the tip of the nose on a spoken / beep cue. Measures adduction of each eye, total vergence, latency, whether convergence is held, and the near pupil response.</p>
+      <div class="row">
+        <label>Cycles <input id="cvCycles" type="number" value="3" min="1" max="8" style="width:4em"></label>
+        <label>Seconds per phase <input id="cvDur" type="number" value="4" min="2" max="10" style="width:4em"></label>
+      </div>
+      <div class="row">
+        <label>Near target
+          <select id="cvNear"><option value="nose" selected>Tip of the nose</option><option value="finger">Finger 10 cm from nose</option></select>
+        </label>
+        <label class="chk"><input type="checkbox" id="cvVoice" checked> Spoken cues</label>
+      </div>
+      <button class="primary" data-run="convergence">Run convergence test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Diplopia chart <span class="tag">red-cyan glasses</span></h3>
+      <p>Lancaster / Hess-type chart: one eye sees a red target, the other a cyan cursor you place on it, in 9 positions and for each eye. Plots eso/exo and vertical deviation (° and prism dioptres), torsion, and suggests the underacting muscle.</p>
+      <div class="row">
+        <label>Red lens over
+          <select id="dpRed"><option value="R" selected>Right eye</option><option value="L">Left eye</option></select>
+        </label>
+        <label>Eccentricity (°) <input id="dpEcc" type="number" value="15" min="5" max="35" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="dpLines" checked> Lines (measure tilt)</label>
+      </div>
+      <p class="hint">No camera needed – a mouse / touch screen is. Use the viewing distance from <b>Camera &amp; setup</b>.</p>
+      <button class="primary" id="btnDiplopia">Run diplopia chart</button>
+    </div>
+
+    <div class="card test">
+      <h3>Antisaccades <span class="tag">frontal control</span></h3>
+      <p>When a ring appears, look to the <b>opposite</b> side. Measures error rate (glances toward the ring), latency, corrected errors and antisaccade gain.</p>
+      <div class="row">
+        <label>Trials <input id="asN" type="number" value="20" min="6" max="80" style="width:4em"></label>
+        <label>Amplitude (°) <input id="asAmp" type="number" value="10" min="4" max="25" style="width:4em"></label>
+      </div>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="asGap"> Gap paradigm (200 ms)</label>
+        <label class="chk"><input type="checkbox" id="asPractice" checked> 2 practice trials</label>
+      </div>
+      <button class="primary" data-run="antisaccade">Run antisaccade test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Blink rate</h3>
+      <p>Counts spontaneous blinks: rate per minute, duration, prolonged blinks / eye closures, incomplete blinks and incomplete closure of one eye.</p>
+      <div class="row">
+        <label>Seconds <input id="blDur" type="number" value="60" min="20" max="300" style="width:4.5em"></label>
+        <label>Condition
+          <select id="blCond"><option value="rest" selected>Resting, looking at screen</option><option value="talk">Talking / counting aloud</option></select>
+        </label>
+      </div>
+      <button class="primary" data-run="blink">Run blink test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Track one among many <span class="tag">game-like</span></h3>
+      <p>Several identical creatures move around; follow the one that was highlighted, then click it. Measures time with gaze on the target, distractor captures, lost-target episodes and accuracy.</p>
+      <div class="row">
+        <label>Objects <input id="motN" type="number" value="6" min="2" max="14" style="width:4em"></label>
+        <label>Speed (°/s) <input id="motSpeed" type="number" value="8" min="2" max="30" style="width:4em"></label>
+      </div>
+      <div class="row">
+        <label>Trials <input id="motTrials" type="number" value="5" min="1" max="20" style="width:4em"></label>
+        <label>Seconds each <input id="motDur" type="number" value="8" min="3" max="30" style="width:4em"></label>
+      </div>
+      <button class="primary" data-run="mot">Run tracking test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Nystagmus video recorder <span class="tag">zoomed eyes</span></h3>
+      <p>Records a head-stabilised close-up of both eyes with a live horizontal / vertical trace (e.g. while the examiner directs gaze, or with a phone's rear camera). The recording is also analysed for nystagmus and added to <b>Results</b>.</p>
+      <div class="row">
+        <label>Label <input id="nvLabel" placeholder="e.g. right gaze, Dix-Hallpike" style="width:12em"></label>
+        <button class="primary" id="btnNysRec">● Start recording</button>
+      </div>
+      <canvas id="nvPreview" class="nvPreview" hidden></canvas>
+      <div id="nvStatus" class="muted"></div>
+    </div>
+  </div>
 </section>
 
 <!-- ============ HEATMAP ============ -->
@@ -298,7 +442,9 @@
       <div class="row">
         <button id="btnExportAll">Download all results (JSON)</button>
         <label class="filebtn">Load results (JSON) <input type="file" id="resLoad" accept=".json,application/json"></label>
-        <button id="btnPrint">Print / PDF report</button>
+        <button id="btnCsvAll">Metrics summary (CSV)</button>
+        <button id="btnPdf" class="primary">PDF summary report</button>
+        <button id="btnPrint">Print page</button>
         <button id="btnClearRes">Clear</button>
       </div>
     </div>

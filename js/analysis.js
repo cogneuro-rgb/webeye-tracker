@@ -1,5 +1,6 @@
 // Signal analysis: saccade / fast-phase detection, nystagmus metrics, pursuit gain, saccade metrics, OKN.
 import { approxDeg, median } from './gaze.js';
+import { analyseClinical, CLINICAL_TYPES } from './analysis2.js';
 
 const R2D = 180 / Math.PI;
 const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN;
@@ -53,7 +54,7 @@ export function indexRange(D, t0, t1) {
   return [i0, i1];
 }
 
-function velocity(t, p, valid, i0, i1) {
+export function velocity(t, p, valid, i0, i1) {
   const v = new Float64Array(i1 - i0).fill(NaN);
   for (let i = i0 + 1; i < i1 - 1; i++) {
     if (valid[i - 1] && valid[i] && valid[i + 1]) {
@@ -115,14 +116,14 @@ function linSlope(t, p, valid, a, b) {
   return { slope: num / den, dur: tt[tt.length - 1] - tt[0], n: tt.length };
 }
 
-function validDuration(D, i0, i1) {
+export function validDuration(D, i0, i1) {
   let s = 0;
   for (let i = i0 + 1; i < i1; i++) if (D.valid[i] && D.valid[i - 1]) s += Math.min(0.2, D.t[i] - D.t[i - 1]);
   return s;
 }
 
 // Fast/slow phase analysis along one axis ('x' or 'y').
-function nystagmusAxis(D, i0, i1, sacc, axis) {
+export function nystagmusAxis(D, i0, i1, sacc, axis) {
   const P = D[axis], k = axis === 'x' ? 'dx' : 'dy', ko = axis === 'x' ? 'dy' : 'dx';
   const fast = sacc.filter(s => Math.abs(s[k]) >= 0.6 && Math.abs(s[k]) >= Math.abs(s[ko]) * 0.8);
   const dur = validDuration(D, i0, i1);
@@ -493,6 +494,21 @@ function analyseOKN(res, D) {
   };
 }
 
+// Blinks per minute from the per-sample blink flag (episodes of 1+ frames separated by open-eye frames).
+export function blinkRate(res) {
+  const S = res.samples;
+  if (!S || S.length < 30) return NaN;
+  let n = 0, inB = false, tFace = 0;
+  for (let i = 1; i < S.length; i++) {
+    const d = S[i].t - S[i - 1].t;
+    if (S[i].face && d > 0 && d < 0.25) tFace += d;
+    const b = S[i].face && S[i].blink;
+    if (b && !inB) n++;
+    inB = b ? true : S[i].face ? false : inB;
+  }
+  return tFace > 10 ? n / (tFace / 60) : NaN;
+}
+
 export function analyse(res) {
   const D = prepare(res);
   let a;
@@ -500,10 +516,13 @@ export function analyse(res) {
   else if (res.type === 'pursuit') a = analysePursuit(res, D);
   else if (res.type === 'saccade') a = analyseSaccade(res, D);
   else if (res.type === 'okn') a = analyseOKN(res, D);
+  else if (res.type === 'nysvideo') a = analyseFixation(res, D);
+  else if (CLINICAL_TYPES.has(res.type)) a = analyseClinical(res, D);
   else a = { summary: [], notes: [], tables: [], plots: [] };
+  a.plots ||= []; a.figures ||= []; a.tables ||= []; a.notes ||= [];
   a.fs = D.fs; a.unit = D.unit;
   const validFrac = D.n ? D.valid.reduce((s, v) => s + v, 0) / D.n : 0;
-  a.quality = { n: D.n, fs: D.fs, validFrac };
-  if (D.n < 20) a.summary.unshift({ level: 'critical', text: 'Too few samples recorded – was the camera running and the face visible?' });
+  a.quality = { n: D.n, fs: D.fs, validFrac, blinkRate: blinkRate(res) };
+  if (D.n < 20 && !res.noSamples) a.summary.unshift({ level: 'critical', text: 'Too few samples recorded – was the camera running and the face visible?' });
   return a;
 }

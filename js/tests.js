@@ -1,12 +1,14 @@
 // Stimulus definitions and the generic recording runner.
 import { median } from './gaze.js';
+import { cropEyes, schematicCanvas, EyeVideoRecorder } from './eyecrop.js';
+import { unlockAudio } from './audio.js';
 
-const uid = () => Math.random().toString(36).slice(2, 9);
+export const uid = () => Math.random().toString(36).slice(2, 9);
 
-function targetSize(geom) { return Math.max(10, Math.min(28, 0.6 * geom.pxPerDeg())); }
+export function targetSize(geom) { return Math.max(10, Math.min(28, 0.6 * geom.pxPerDeg())); }
 
 // Clamp a target given in degrees to the visible screen; returns px and the actual degrees.
-function place(geom, W, H, dx, dy, marginFrac = 0.04) {
+export function place(geom, W, H, dx, dy, marginFrac = 0.04) {
   const mx = W * marginFrac + 12, my = H * marginFrac + 12;
   const x = Math.min(W - mx, Math.max(mx, geom.pxX(dx, W)));
   const y = Math.min(H - my, Math.max(my, geom.pxY(dy, H)));
@@ -119,68 +121,130 @@ export function buildOKN(geom, W, H, o) {
 }
 
 // ---------------------------------------------------------------- runner
+// Linear iris -> degrees factors from the calibration (deg per raw unit), used for eye-in-head angles (VOR, vergence,
+// 9-gaze excursions) where the screen-gaze mapping does not apply. null = use the anatomical approximation.
+export function rawGain(model, geom) {
+  if (!model.calibrated) return null;
+  const m = model.m, ppd = geom.pxPerDeg();
+  const k = { H: m.cx[1] / m.norm.sh / ppd, V: m.cy[2] / m.norm.sv / ppd,
+    HR: m.R.ex[1] / m.R.n.sh / ppd, VR: m.R.ey[2] / m.R.n.sv / ppd, HL: m.L.ex[1] / m.L.n.sh / ppd, VL: m.L.ey[2] / m.L.n.sv / ppd };
+  return Object.values(k).every(v => Number.isFinite(v) && v > 0) ? k : null;
+}
+
+const r4 = (v) => Number.isFinite(v) ? +v.toFixed(4) : null;
+
+// Segment fields understood by the runner (all optional except name/kind/dur/draw/target):
+//   exec(ctx)          custom async segment (replaces the timed draw loop); ctx = {app, stage, W, H, seg}
+//   extra(tRel, g, s)  extra fields stored with each sample (e.g. distances to moving objects)
+//   onStart(app)       called when the segment begins (voice / beep cues)
+//   lum(t)             screen luminance 0–1 (drives the simulated pupil in mouse-simulation mode)
+//   photo: {key, from} capture an eye photograph during the segment (best representative frame after `from` s)
+// Test-level: def.pupil (measure pupil size), def.noDrift, def.finish(res) post-processing.
 export async function runTest(app, def, { keepOpen = false, alreadyOpen = false } = {}) {
   const { stage, tracker, geom, model, settings } = app;
   if (!alreadyOpen) await stage.open({ bg: settings.bg, sim: tracker.mode === 'sim' });
   const W = stage.W, H = stage.H;
   const go = await stage.waitStart(`<b>${def.label}</b><br>${def.intro}`);
   if (!go) { stage.close(); return null; }
+  unlockAudio();
 
-  if (settings.drift) await driftCorrect(app);
+  if (settings.drift && !def.noDrift) await driftCorrect(app);
 
   const res = {
     id: uid(), type: def.type, label: def.label, created: new Date().toISOString(),
     subject: app.subject(), W, H, geom: geom.snapshot(), calibrated: model.calibrated,
-    fps: Math.round(tracker.fps), mode: tracker.mode,
-    segments: [], samples: [], aborted: false,
+    fps: Math.round(tracker.fps), mode: tracker.mode, rawK: rawGain(model, geom), mirrored: tracker.mirrored,
+    opts: def.opts || null, segments: [], samples: [], aborted: false,
   };
-  let rec = null, chunks = [];
-  if (settings.recordEye && tracker.stream && window.MediaRecorder) {
+  const pupilWas = tracker.measurePupil;
+  if (def.pupil) tracker.measurePupil = true;
+
+  // eye video: full camera stream, or a zoomed head-stabilised view of the eyes with a live trace
+  let rec = null, chunks = [], eyeRec = null;
+  const vidMode = settings.eyeVideo || 'off';
+  if (vidMode === 'full' && tracker.stream && window.MediaRecorder) {
     try {
-      rec = new MediaRecorder(tracker.stream, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm' });
+      const mimeType = EyeVideoRecorder.mime();
+      rec = new MediaRecorder(tracker.stream, mimeType ? { mimeType } : {});
       rec.ondataavailable = e => e.data.size && chunks.push(e.data);
       rec.start(1000);
     } catch (e) { console.warn(e); rec = null; }
+  } else if (vidMode === 'eyes' && tracker.mode !== 'off' && EyeVideoRecorder.supported()) {
+    try {
+      eyeRec = new EyeVideoRecorder(tracker, { label: def.label, subject: res.subject.id, degOf: app.eyeDeg });
+      eyeRec.start();
+    } catch (e) { console.warn(e); eyeRec = null; }
   }
 
   const t0 = performance.now() / 1000;
   let cur = null, curStart = 0, segIdx = -1;
+  let photoBuf = [];
   const off = tracker.on(s => {
     if (!cur || cur.kind === 'rest') return;
     const tRel = s.t - curStart;
     const g = app.gazeOf(s, W, H);
     const tg = cur.target(Math.max(0, tRel));
-    res.samples.push({
+    const smp = {
       t: +(s.t - t0).toFixed(4), seg: segIdx, face: s.face ? 1 : 0, blink: s.blink ? 1 : 0,
       H: s.H, V: s.V, HR: s.HR, HL: s.HL, VR: s.VR, VL: s.VL,
       gx: g?.x, gy: g?.y, gxR: g?.xR, gyR: g?.yR, gxL: g?.xL, gyL: g?.yL,
       tx: tg ? tg.x : null, ty: tg ? tg.y : null,
       yaw: s.yaw, pitch: s.pitch,
-    });
+    };
+    if (s.face) {
+      smp.op = r4(s.open); smp.opR = r4(s.openR); smp.opL = r4(s.openL); smp.mrdR = r4(s.mrdR); smp.mrdL = r4(s.mrdL);
+      smp.hx = r4(s.hx); smp.hy = r4(s.hy); smp.roll = r4(s.roll);
+      if (def.pupil) { smp.pR = r4(s.pR); smp.pL = r4(s.pL); }
+    }
+    if (cur.extra) Object.assign(smp, cur.extra(tRel, g, s));
+    res.samples.push(smp);
+    // eye photographs: keep candidate frames every ~120 ms, choose the most representative one at segment end
+    if (cur.photo && s.face && !s.blink && tRel >= cur.photo.from && (!photoBuf.length || s.t - photoBuf[photoBuf.length - 1].t > 0.12) && photoBuf.length < 40) {
+      try {
+        const img = tracker.mode === 'camera' && s._lm ? cropEyes(tracker.video, s._lm, tracker.video.videoWidth, tracker.video.videoHeight, tracker.mirrored) : schematicCanvas(s);
+        photoBuf.push({ t: s.t, H: s.H, V: s.V, open: s.open, img });
+      } catch (e) { console.warn(e); }
+    }
   });
 
   for (let i = 0; i < def.segs.length; i++) {
     const sg = def.segs[i];
     cur = sg; segIdx = res.segments.length;
     curStart = performance.now() / 1000;
+    photoBuf = [];
     const metaSeg = { name: sg.name, kind: sg.kind, t0: curStart - t0, t1: null, meta: sg.meta };
     if (sg.kind !== 'rest') res.segments.push(metaSeg); else segIdx = -1;
-    const r = await stage.run(sg.dur, (t) => {
+    eyeRec && (eyeRec.label = `${def.label} – ${sg.name}`);
+    try { sg.onStart?.(app); } catch (e) { console.warn(e); }
+    let r;
+    if (sg.exec) r = await sg.exec({ app, stage, W, H, seg: sg });
+    else r = await stage.run(sg.dur, (t) => {
       stage.clear();
       sg.draw(stage, t);
+      if (tracker.mode === 'sim') tracker.simLum = sg.lum ? sg.lum(t) : 0.5;
       if (settings.showGaze && tracker.latest) app.moveStageGaze(tracker.latest, W, H);
     });
     metaSeg.t1 = performance.now() / 1000 - t0;
+    if (sg.photo && photoBuf.length) {
+      const mH = median(photoBuf.map(p => p.H)), mV = median(photoBuf.map(p => p.V));
+      const best = photoBuf.reduce((a, b) => (Math.hypot(b.H - mH, b.V - mV) < Math.hypot(a.H - mH, a.V - mV) ? b : a));
+      (res.photos ||= {})[sg.photo.key] = best.img.toDataURL('image/jpeg', 0.9);
+    }
+    photoBuf = [];
     if (r.aborted) { res.aborted = true; break; }
   }
   off();
   cur = null;
+  tracker.measurePupil = pupilWas;
+  if (tracker.mode === 'sim') tracker.simLum = 0.5;
   if (rec) {
     await new Promise(r => { rec.onstop = r; rec.stop(); });
-    res.eyeVideoBlob = new Blob(chunks, { type: 'video/webm' });
+    res.eyeVideoBlob = new Blob(chunks, { type: (rec.mimeType || 'video/webm').split(';')[0] });
   }
-  // for saccade test: shift event times to test time base
+  if (eyeRec) res.eyeVideoBlob = await eyeRec.stop();
+  // shift event times (saccade / antisaccade trials, flashes) to the test time base
   for (const sg of res.segments) if (sg.meta?.events) sg.meta.events = sg.meta.events.map(e => ({ ...e, t: e.t + sg.t0 }));
+  try { def.finish?.(res); } catch (e) { console.warn(e); }
   if (!keepOpen || res.aborted) stage.close();
   return res;
 }

@@ -1,5 +1,6 @@
 // Webcam iris tracker built on MediaPipe Face Landmarker (478 landmarks incl. iris).
 // Produces per-frame "raw" eye features that are later mapped to screen gaze.
+import { measurePupils } from './pupil.js';
 
 const TV_VER = '0.10.14';
 const TV_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TV_VER}`;
@@ -10,7 +11,7 @@ const EYE_R = { a: 33, b: 133, iris: 468, up: 159, lo: 145, ring: [469, 470, 471
 const EYE_L = { a: 362, b: 263, iris: 473, up: 386, lo: 374, ring: [474, 475, 476, 477] };
 const EYE_R_CONTOUR = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7];
 const EYE_L_CONTOUR = [362, 398, 384, 385, 386, 387, 388, 466, 263, 249, 390, 373, 374, 380, 381, 382];
-const IRIS_MM = 11.7;      // average human iris diameter
+export const IRIS_MM = 11.7;      // average human iris diameter
 const CAM_HFOV_DEG = 60;   // typical webcam horizontal field of view (for distance estimate)
 
 export class Tracker {
@@ -31,6 +32,9 @@ export class Tracker {
     this.mouse = { x: innerWidth / 2, y: innerHeight / 2 };
     this._lastFrameT = 0;
     this.drawOverlay = true;
+    this.measurePupil = false;  // per-frame pupil/iris ratio (pupil.js) – switched on by tests that need it
+    this.simLum = 0.5;          // simulation only: screen luminance 0–1 (drives the simulated pupil)
+    this.simState = null;
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -91,16 +95,35 @@ export class Tracker {
     };
     addEventListener('mousemove', this._mm, { passive: true });
     addEventListener('touchmove', this._mm, { passive: true });
+    const st = this.simState = { lumHist: [], pupil: 0.5, upTime: 0, nextBlink: 2 + Math.random() * 3, blinkEnd: 0, lastT: performance.now() / 1000 };
     const tick = () => {
       if (!this.running || this.mode !== 'sim') return;
       const now = performance.now();
       if (!this.paused && this.simMap) {
+        const t = now / 1000, dt = Math.min(0.1, t - st.lastT); st.lastT = t;
         const { H, V } = this.simMap(this.mouse.x, this.mouse.y);
-        const n = () => (Math.random() - 0.5) * 0.004;
+        const n = (a = 0.004) => (Math.random() - 0.5) * a;
+        // pupil: first-order response to screen luminance with ~220 ms latency (constriction faster than dilation)
+        st.lumHist.push([t, this.simLum]);
+        while (st.lumHist.length > 2 && st.lumHist[1][0] < t - 0.22) st.lumHist.shift();
+        const lum = st.lumHist[0][1];
+        const goal = 0.62 - 0.3 * lum, tau = goal < st.pupil ? 0.28 : 1.1;
+        st.pupil += (goal - st.pupil) * (1 - Math.exp(-dt / tau));
+        // spontaneous blinks (~15/min)
+        if (t > st.nextBlink) { st.blinkEnd = t + 0.12 + Math.random() * 0.1; st.nextBlink = t + 1.5 + Math.random() * 5; }
+        const blink = t < st.blinkEnd;
+        // simulated fatigable ptosis of the right lid after ~20 s of sustained up-gaze (demo of the ptosis module)
+        if (this.mouse.y < innerHeight * 0.3) st.upTime += dt; else st.upTime = Math.max(0, st.upTime - dt * 3);
+        const droop = Math.max(0, st.upTime - 20) * 0.006;
+        const mrdR = Math.max(0.03, 0.36 - droop), mrdL = 0.36;
+        const openR = blink ? 0.05 : 0.3 * (0.55 + 0.45 * mrdR / 0.36), openL = blink ? 0.05 : 0.3;
         const s = {
-          t: now / 1000, face: true, valid: true, blink: false,
+          t, face: true, valid: !blink, blink,
           H: H + n(), V: V + n(), HR: H + n(), HL: H + n(), VR: V + n(), VL: V + n(),
-          open: 0.3, yaw: 0, pitch: 0, roll: 0, distCm: null, fx: 0.5, fy: 0.5,
+          open: (openR + openL) / 2, openR, openL, mrdR: blink ? NaN : mrdR + n(0.01), mrdL: blink ? NaN : mrdL + n(0.01),
+          bR: blink ? 0.9 : 0.05, bL: blink ? 0.9 : 0.05,
+          pR: blink ? NaN : st.pupil + n(0.01), pL: blink ? NaN : st.pupil + n(0.01),
+          yaw: 0, pitch: 0, roll: 0, hx: 0, hy: 0.5, distCm: null, fx: 0.5, fy: 0.5,
         };
         this.updateFps(now);
         this.emit(s);
@@ -160,7 +183,11 @@ export class Tracker {
     this.lastTs = ts;
     let res;
     try { res = this.landmarker.detectForVideo(el, ts); } catch (e) { console.warn(e); return null; }
-    return computeSample(res, el.videoWidth, el.videoHeight, tSec, this.mirrored);
+    const s = computeSample(res, el.videoWidth, el.videoHeight, tSec, this.mirrored);
+    if (this.measurePupil && s.face) {
+      try { Object.assign(s, measurePupils(el, s._lm, el.videoWidth, el.videoHeight, this.mirrored)); } catch (e) { console.warn(e); }
+    }
+    return s;
   }
 
   draw(s) {
@@ -199,13 +226,19 @@ function eyeFeat(lm, e, W, H) {
   const open = Math.hypot((U.x - L.x) * W, (U.y - L.y) * H) / len;
   const r = e.ring.map(i => lm[i]);
   const irisPx = Math.max(Math.hypot((r[0].x - r[2].x) * W, (r[0].y - r[2].y) * H), Math.hypot((r[1].x - r[3].x) * W, (r[1].y - r[3].y) * H));
-  return { h, v, open, irisPx, width: len };
+  // MRD1-like lid position: distance from iris centre up to the upper-lid margin, along the eye's vertical axis,
+  // in iris diameters (x 11.7 mm = approx. mm). Falls when the upper lid droops (ptosis).
+  const nx = -vy / len, ny = vx / len;      // unit normal pointing image-down
+  const mrd = ((I.x - U.x) * W * nx + (I.y - U.y) * H * ny) / (irisPx || 1);
+  return { h, v, open, irisPx, width: len, mrd };
 }
 
 export function computeSample(res, W, H, tSec, mirrored = false) {
   const lm = res?.faceLandmarks?.[0];
   if (!lm || lm.length < 478) return { t: tSec, face: false, valid: false };
-  const r = eyeFeat(lm, EYE_R, W, H), l = eyeFeat(lm, EYE_L, W, H);
+  let r = eyeFeat(lm, EYE_R, W, H), l = eyeFeat(lm, EYE_L, W, H);
+  // In a mirrored image the mesh's "right eye" landmarks sit on the subject's left eye.
+  if (mirrored) [r, l] = [l, r];
   const sgn = mirrored ? -1 : 1;
   // + H = gaze to subject's right, + V = gaze down
   const HR = sgn * (0.5 - r.h), HL = sgn * (0.5 - l.h);
@@ -216,6 +249,7 @@ export function computeSample(res, W, H, tSec, mirrored = false) {
     if (c.categoryName === 'eyeBlinkRight') blinkR = c.score;
     else if (c.categoryName === 'eyeBlinkLeft') blinkL = c.score;
   }
+  if (mirrored) [blinkR, blinkL] = [blinkL, blinkR];
   const open = (r.open + l.open) / 2;
   const blink = Math.max(blinkR, blinkL) > 0.55 || open < 0.11;
   let yaw = 0, pitch = 0, roll = 0;
@@ -231,10 +265,18 @@ export function computeSample(res, W, H, tSec, mirrored = false) {
   const irisPx = (r.irisPx + l.irisPx) / 2;
   const distCm = irisPx > 0 ? f * IRIS_MM / irisPx / 10 : null;
   const nose = lm[1];
+  // Landmark-based head-turn cues (used to check the sign of yaw/pitch from the transformation matrix):
+  // hx > 0 when the nose tip swings toward the subject's right; hy grows when the chin goes down.
+  const cR = lm[234], cL = lm[454], chin = lm[152];
+  const faceW = Math.hypot((cL.x - cR.x) * W, (cL.y - cR.y) * H) || 1;
+  const hx = sgn * ((cR.x + cL.x) / 2 - nose.x) * W / faceW;
+  const eyeY = (lm[33].y + lm[263].y) / 2;
+  const hy = (nose.y - eyeY) / ((chin.y - eyeY) || 1);
   return {
     t: tSec, face: true, valid: !blink, blink,
     H: (HR + HL) / 2, V: (VR + VL) / 2, HR, HL, VR, VL,
-    open, yaw, pitch, roll, distCm, fx: nose.x, fy: nose.y,
+    open, openR: r.open, openL: l.open, mrdR: r.mrd, mrdL: l.mrd, bR: blinkR, bL: blinkL,
+    yaw, pitch, roll, hx, hy, distCm, fx: nose.x, fy: nose.y,
     _lm: lm,
   };
 }
