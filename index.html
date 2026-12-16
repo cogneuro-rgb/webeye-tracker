@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WebEye – Webcam Eye Tracker &amp; Nystagmus Screen</title>
 <meta name="description" content="Browser-based webcam eye tracker: calibration, fixation / pursuit / saccade / OKN tests for nystagmus screening, and gaze heatmaps on images or web pages.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><ellipse cx='32' cy='32' rx='30' ry='18' fill='%23338ced'/><circle cx='32' cy='32' r='11' fill='%23111'/><circle cx='36' cy='28' r='3' fill='%23fff'/></svg>">
+<link rel="icon" type="image/png" href="img/favicon.png">
 <script>try{var t=localStorage.getItem('webeye.theme')||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="logo">◉</span> WebEye <small>webcam eye tracker</small></div>
+  <div class="brand"><img class="brandLogo" src="img/logo.png" alt="COPHE"> WebEye <small>webcam eye tracker</small></div>
   <nav class="tabs" role="tablist">
     <button class="tab-btn active" data-tab="setup">1 · Camera &amp; setup</button>
     <button class="tab-btn" data-tab="calibrate">2 · Calibrate</button>
@@ -343,14 +343,14 @@
 
     <div class="card test">
       <h3>Head tilt, skew deviation &amp; ocular tilt reaction <span class="tag">red-cyan glasses</span></h3>
-      <p>(1) Habitual <b>head tilt</b> measured by the webcam; (2) <b>subjective visual vertical</b>; (3) with red-cyan glasses (red over the <b>left</b> eye) the subject lines up a red and a cyan line straight ahead, in right / left gaze and with the head tilted to each shoulder – <b>vertical deviation (skew)</b>, <b>cyclodeviation</b> and the <b>three-step test</b>. Reports skew deviation vs IV-nerve palsy and the <b>ocular tilt reaction</b> (side and localisation).</p>
+      <p>(1) Habitual <b>head tilt</b> and the <b>vertical alignment of the eyes during fixation</b>, measured by the webcam; (2) a webcam <b>cover test</b> – the uncovered eye's refixation movement shows a vertical tropia (<b>skew</b>) or eso / exo; (3) with red-cyan glasses (red over the <b>left</b> eye) the subject lines up a red and a cyan line straight ahead, in right / left gaze and with the head tilted to each shoulder – <b>vertical deviation (skew)</b>, <b>cyclodeviation</b> and the <b>three-step test</b>. Reports skew deviation vs IV-nerve palsy and the <b>ocular tilt reaction</b> (side and localisation). The vertical-line (SVV) part of the triad is taken from the subject's latest <b>SVV test</b> below – it is not repeated here.</p>
       <div class="row">
         <label>Posture (s) <input id="otrPosture" type="number" value="8" min="0" max="30" style="width:4em"></label>
-        <label>SVV settings <input id="otrSvv" type="number" value="6" min="0" max="20" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="otrCover" checked> Cover test</label>
         <label>Side gaze (°) <input id="otrEcc" type="number" value="15" min="8" max="30" style="width:4em"></label>
         <label class="chk"><input type="checkbox" id="otrAlign" checked> Alignment (glasses)</label>
       </div>
-      <p class="hint">Camera on for the head-tilt measurement. Dim room. Mouse, keys or touch to adjust the lines.</p>
+      <p class="hint">Camera on for the head-tilt, alignment and cover-test steps; face evenly lit. Run the SVV test first for the full ocular tilt reaction. Mouse, keys or touch to adjust the lines.</p>
       <button class="primary" id="btnOTR">Run tilt / skew test</button>
     </div>
 
@@ -504,9 +504,10 @@
       </div>
     </div>
     <div class="row logoRow">
-      <label class="filebtn">Report logo… <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
+      <label class="filebtn">Custom logo… <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
       <img id="logoPreview" class="logoPreview" alt="report logo" hidden>
       <button id="logoClear" class="small" hidden>Remove logo</button>
+      <button id="logoDefault" class="small" hidden>Use COPHE logo</button>
       <label>Report heading <input id="reportHeading" placeholder="e.g. clinic / lab name" style="width:16em"></label>
       <span class="hint">Shown on the PDF report and printed page (stored in this browser only).</span>
     </div>

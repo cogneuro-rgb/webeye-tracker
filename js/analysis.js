@@ -2,6 +2,7 @@
 import { approxDeg, median } from './gaze.js';
 import { analyseClinical, CLINICAL_TYPES } from './analysis2.js';
 import { classifyNystagmus } from './nystagmus.js';
+import { verticalMisalignment, vmisText } from './analysis3.js';
 
 const R2D = 180 / Math.PI;
 const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN;
@@ -281,6 +282,14 @@ function analyseFixation(res, D) {
   }
   if (segs.some(s => !s.empty && s.swjRate > 15)) notes.push('Frequent square-wave jerks (>15/min) – can be normal in elderly; prominent in PSP, cerebellar disease.');
   if (segs.some(s => !s.empty && ((s.ph?.pendular && !s.h.jerk) || (s.pv?.pendular && !s.v.jerk)))) notes.push('Pendular oscillation detected – consider acquired pendular nystagmus (MS, oculopalatal tremor) or infantile nystagmus; also rule out head tremor (keep head stabilised).');
+  // static vertical alignment of the eyes while fixating the centre (raw iris positions: calibration would absorb it)
+  if (C && C.i1 > C.i0 && res.type !== 'nysvideo') {
+    const ta = D.t[C.i0], tb = D.t[C.i1 - 1];
+    const vm = verticalMisalignment(res.samples.filter(s => s.t >= ta && s.t <= tb));
+    const t = vmisText(vm, 'during central fixation');
+    if (t) summary.push({ level: 'warning', text: t });
+    else if (vm) notes.push(`Vertical alignment during central fixation: eyes level within ${f1(Math.abs(vm.deg))}° (webcam estimate) – no skew deviation evident (small deviations < 2° need a cover test).`);
+  }
   if (!notes.length) notes.push('No pathological pattern identified at this sensitivity. Webcam tracking misses low-amplitude (<~1°) and torsional nystagmus.');
   const cls = classifyNystagmus(D, segs.filter(s => !s.empty).map(s => ({ pos: s.pos, name: s.name, i0: s.i0, i1: s.i1, h: s.h, v: s.v, ph: s.ph, pv: s.pv })));
   if (cls.summary) {

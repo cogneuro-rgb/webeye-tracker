@@ -6,6 +6,7 @@ import { beep, unlockAudio, say } from './audio.js';
 const fin = Number.isFinite;
 const median = (a) => { const f = a.filter(fin).sort((x, y) => x - y); return f.length ? f[f.length >> 1] : NaN; };
 const r2 = (v) => (fin(v) ? +v.toFixed(2) : null);
+const r4 = (v) => (fin(v) ? +v.toFixed(4) : null);
 const wrap90 = (a) => ((((a + 90) % 180) + 180) % 180) - 90;      // a line at a and a+180° is the same line
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const headTilt = (tracker) => { const s = tracker.latest; return s && s.face && fin(s.tilt) ? s.tilt : NaN; };
@@ -159,7 +160,8 @@ export async function runSVV(app, o) {
 }
 
 // ---------------------------------------------------------------- ocular tilt reaction
-// Step 1: habitual head posture (webcam). Step 2: SVV. Step 3: with red-cyan glasses (red = LEFT eye, cyan = RIGHT eye)
+// Step 1: habitual head posture and eye alignment (webcam). Step 2: cover test (webcam). The SVV comes from the separate
+// SVV test (attached by the app). Step 3: with red-cyan glasses (red = LEFT eye, cyan = RIGHT eye)
 // the subject lines up a cyan half-line (right eye) with a red half-line (left eye) so that they form one straight line:
 // the vertical offset = vertical deviation (skew / hypertropia; + = right eye higher), the relative rotation =
 // cyclodeviation (+ = excyclo). Done straight ahead, in right and left gaze and with the head tilted to each
@@ -180,34 +182,59 @@ export async function runOTR(app, o) {
   const res = baseResult(app, 'otr', 'Head tilt, skew deviation & ocular tilt reaction', o);
   const trials = [];
   let aborted = false;
-  const ok = await stage.waitStart(`<b>Head tilt, skew deviation &amp; ocular tilt reaction</b><br>Three steps (≈ 4 min): (1) your natural head posture, (2) setting a line to vertical, (3) lining up a red and a cyan line with <b>red-cyan glasses – RED lens over the LEFT eye</b>.<br>Dim the room. Sit centred, ${Math.round(geom.distMm / 10)} cm from the screen, facing the camera.`);
+  const ok = await stage.waitStart(`<b>Head tilt, skew deviation &amp; ocular tilt reaction</b><br>Three steps (≈ 3 min): (1) natural head posture and eye alignment, (2) a <b>cover test</b> – you cover one eye, then the other, with your hand when asked, (3) lining up a red and a cyan line with <b>red-cyan glasses – RED lens over the LEFT eye</b> (keep the glasses ready).<br>Sit centred, ${Math.round(geom.distMm / 10)} cm from the screen, facing the camera, face evenly lit.<br><small>The vertical-line (SVV) result is taken from the separate <b>SVV test</b> – run it first for a complete assessment.</small>`);
   if (!ok) { stage.close(); return null; }
   unlockAudio();
+  const BG = '#9a9a9a';                 // light background: lights the face for the camera steps
+  const dot = (c) => { c.fillStyle = '#000'; c.beginPath(); c.arc(W / 2, H / 2, Math.max(6, 0.3 * ppd), 0, Math.PI * 2); c.fill(); c.fillStyle = BG; c.beginPath(); c.arc(W / 2, H / 2, 2, 0, Math.PI * 2); c.fill(); };
+  // eye samples (eye-in-head, raw iris features) for the objective vertical alignment and the cover test
+  const eye = { phases: [], samples: [] };
+  let phase = null;
+  const t0 = performance.now() / 1000;
+  const off = cam ? tracker.on((s) => {
+    if (!phase || !s.face) return;
+    eye.samples.push({ t: +(s.t - t0).toFixed(3), ph: phase, b: s.blink ? 1 : 0, bR: r2(s.bR), bL: r2(s.bL), HR: r4(s.HR), HL: r4(s.HL), VR: r4(s.VR), VL: r4(s.VL), tilt: r2(s.tilt) });
+  }) : () => {};
+  const runPhase = async (name, dur, draw, cue) => {
+    phase = name; eye.phases.push({ name, t0: performance.now() / 1000 - t0, dur });
+    if (cue) say(cue);
+    const r = await stage.run(dur, (t) => { stage.clear(BG); dot(stage.ctx); draw?.(t); });
+    eye.phases[eye.phases.length - 1].t1 = performance.now() / 1000 - t0;
+    phase = null;
+    return r.aborted;
+  };
 
-  // step 1: habitual head posture
+  // step 1: habitual head posture + eye alignment while fixating
   if (cam && o.posture > 0) {
     const tilts = [];
-    const r = await stage.run(o.posture, (t) => {
-      stage.clear('#000');
-      const c = stage.ctx; c.fillStyle = '#bbb'; c.beginPath(); c.arc(W / 2, H / 2, 6, 0, Math.PI * 2); c.fill();
-      txt(c, 'Step 1 – sit naturally and look at the dot.\nDo not straighten or correct your head.', W / 2, H * 0.3, { size: 20, color: '#999' });
-      txt(c, `${Math.ceil(o.posture - t)} s`, W / 2, H * 0.7, { size: 16, color: '#555' });
+    aborted = await runPhase('posture', o.posture, (t) => {
+      txt(stage.ctx, 'Step 1 – sit naturally and look at the dot.\nDo not straighten or correct your head.', W / 2, H * 0.28, { size: 20, color: '#222' });
+      txt(stage.ctx, `${Math.ceil(o.posture - t)} s`, W / 2, H * 0.7, { size: 16, color: '#444' });
       if (t > 1) { const ht = headTilt(tracker); if (fin(ht)) tilts.push(ht); }
     });
-    if (r.aborted) aborted = true;
-    else trials.push({ part: 'posture', cond: 'natural', headTilt: r2(median(tilts)), n: tilts.length, sd: r2(sd(tilts)) });
+    if (!aborted) trials.push({ part: 'posture', cond: 'natural', headTilt: r2(median(tilts)), n: tilts.length, sd: r2(sd(tilts)) });
   }
 
-  // step 2: SVV
-  if (!aborted && o.svvN > 0) {
-    stage.clear('#000');
-    const go = await stage.waitStart(`<b>Step 2 – vertical line</b><br>Head upright. Turn the line until it looks <b>exactly vertical</b>, then confirm.<br><small>← → rotate (Shift = faster), Enter = done · mouse: drag sideways, click = done · touch: ⟲ ⟳ ✓</small>`);
+  // step 2: cover test – the eye that stays uncovered must take up fixation; a vertical refixation movement of that
+  // eye means it was higher / lower than the other (hypertropia / skew), a horizontal one eso / exo
+  if (cam && o.cover && !aborted) {
+    stage.clear(BG);
+    const go = await stage.waitStart('<b>Step 2 – cover test</b><br>Keep looking at the dot all the time. When asked, <b>cover one eye with the palm of your hand</b> (do not press on the eye, do not move your head), then uncover it. The camera watches the other eye.');
     if (!go) aborted = true;
-    else {
-      const r = await svvTrials(app, o.svvN, 'both', 'vertical line');
-      if (r === 'abort') aborted = true; else trials.push(...r);
+    const P = [
+      ['base', 3, null, 'Keep looking at the dot'],
+      ['coverL', 4, 'Cover your LEFT eye with your hand', 'Cover your left eye'],
+      ['open1', 3, 'Uncover – look at the dot', 'Uncover'],
+      ['coverR', 4, 'Cover your RIGHT eye with your hand', 'Cover your right eye'],
+      ['open2', 3, 'Uncover – look at the dot', 'Uncover'],
+    ];
+    for (const [name, dur, label, cue] of aborted ? [] : P) {
+      aborted = await runPhase(name, dur, (t) => label && txt(stage.ctx, label, W / 2, H * 0.28, { size: 26, color: '#111' }), cue);
+      if (aborted) break;
     }
   }
+  off();
+  res.eye = eye;
 
   // step 3: dissociated alignment in 5 conditions
   if (!aborted && o.align) {
@@ -239,7 +266,7 @@ export async function runOTR(app, o) {
     }
   }
   stage.close();
-  if (!trials.length) return null;
+  if (!trials.length && !res.eye?.samples.length) return null;
   return { ...res, trials, aborted };
 
   function alignOne(C, x0, frame) {

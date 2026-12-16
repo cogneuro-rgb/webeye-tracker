@@ -73,6 +73,8 @@ label.chk { gap: .3rem; }
 .brand { font-weight: 700; font-size: 1.1rem; white-space: nowrap; }
 .brand small { font-weight: 400; color: var(--text-secondary); font-size: .75rem; }
 .logo { color: var(--accent); }
+.brand { display: flex; align-items: center; gap: .4rem; }
+.brandLogo { height: 30px; width: auto; display: block; }
 .tabs { display: flex; flex-wrap: wrap; gap: .3rem; flex: 1; }
 .tab-btn { white-space: nowrap; background: transparent; border-color: transparent; color: var(--text-secondary); }
 .tab-btn.active { background: var(--surface-2); color: var(--text-primary); border-color: var(--border); }
@@ -188,3 +190,4 @@ details summary { cursor: pointer; color: var(--text-secondary); }
   .figbox { break-inside: avoid; }
   :root { --text-secondary: #333; --border: #bbb; --text-primary: #000; }
 }
+@media (max-width: 1500px) { .brand small { display: none; } }

@@ -3,7 +3,7 @@
 import { approxDeg, median as med0 } from './gaze.js';
 import { indexRange, detectSaccades, nystagmusAxis } from './analysis.js';
 import { classifyNystagmus } from './nystagmus.js';
-import { analyseSVV, analyseOTR } from './analysis3.js';
+import { analyseSVV, analyseOTR, vmisText, VMIS_FLAG } from './analysis3.js';
 
 export const IRIS_MM = 11.7;
 const fin = Number.isFinite;
@@ -166,6 +166,20 @@ function analyseGaze9(res, D) {
     const pair = (ex) => (ex ? `${f1(ex.R)} / ${f1(ex.L)}` : '–');
     rows.push([p.short, camRef ? (key === 'C' ? 'camera' : 'maximal') : `${f1(tx)}, ${f1(ty)}`, `${f1(R.x)}, ${f1(R.y)}`, `${f1(L.x)}, ${f1(L.y)}`, pair(exH), pair(exV), f1(Math.min(fin(rH) ? rH : 9, fin(rV) ? rV : 9) === 9 ? NaN : Math.min(fin(rH) ? rH : 9, fin(rV) ? rV : 9), 2), f1(dVert), f1(dVerg), `${f1(m.opR, 2)} / ${f1(m.opL, 2)}`]);
     pts.push({ key, tx: camRef ? null : tx, ty: camRef ? null : ty, R, L });
+  }
+  // absolute vertical alignment (raw iris positions, + = right eye higher): primary position and lateral gaze
+  const vAbs = (m) => (m && m.n >= 3 && fin(m.VR) && fin(m.VL) ? approxDeg(m.VL) - approxDeg(m.VR) : NaN);
+  const vC = vAbs(C);
+  if (fin(vC)) {
+    const t = vmisText({ deg: vC }, 'in the primary position');
+    if (t) summary.push({ level: 'warning', text: t });
+    else notes.push(`Primary position: eyes vertically level within ${f1(Math.abs(vC))}° (webcam estimate) – no skew deviation evident.`);
+  }
+  const vRg = vAbs(by.R), vLg = vAbs(by.L);
+  if (fin(vRg) && fin(vLg) && Math.abs(vRg) >= VMIS_FLAG && Math.abs(vLg) >= VMIS_FLAG && Math.sign(vRg) !== Math.sign(vLg)) {
+    notes.push(vRg > 0
+      ? `Vertical deviation reverses with lateral gaze, the <b>abducting eye higher</b> (right eye ${f1(vRg)}° higher in right gaze, left eye ${f1(-vLg)}° higher in left gaze) – pattern of an <b>alternating skew deviation on lateral gaze</b> (cerebellar / cervicomedullary disease).`
+      : `Vertical deviation reverses with lateral gaze, the <b>adducting eye higher</b> (left eye ${f1(-vRg)}° higher in right gaze, right eye ${f1(vLg)}° higher in left gaze) – pattern of <b>bilateral superior oblique (IV-nerve) palsy</b> or bilateral inferior oblique overaction.`);
   }
   if (limited.length) summary.push({ level: 'warning', text: `Limited movement of <b>both eyes</b> in ${limited.length === 8 ? 'all 8 directions' : `${limited.length} direction${limited.length > 1 ? 's' : ''}`}: ${limited.join(', ')} (right / left eye${by.C?.tdeg ? ', target' : ', from the camera position'}) – conjugate gaze limitation (gaze palsy), poor effort, or poor tracking / calibration.` });
   for (const f of Object.values(findings)) {

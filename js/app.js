@@ -442,10 +442,11 @@ $('btnVid').addEventListener('click', async () => {
   finally { $('btnVid').disabled = false; }
 });
 
-async function runInteractive(fn, opts) {
+async function runInteractive(fn, opts, post) {
   readSettings();
   const res = await fn(app, opts);
   if (!res) return;
+  post?.(res);
   await addResult(res);
   showTab('results');
   document.getElementById(`res-${res.id}`)?.scrollIntoView({ behavior: 'smooth' });
@@ -453,7 +454,12 @@ async function runInteractive(fn, opts) {
 $('btnSVV').addEventListener('click', () => runInteractive(runSVV, { n: Math.max(2, Math.round(Number($('svvN').value) || 8)), eyes: $('svvEyes').value }));
 $('btnOTR').addEventListener('click', () => {
   if (tracker.mode === 'off') toast('Camera is off – the head tilt will not be measured (start the camera in Camera & setup for the full test).', 6000);
-  runInteractive(runOTR, { posture: Number($('otrPosture').value) || 0, svvN: Math.round(Number($('otrSvv').value) || 0), align: $('otrAlign').checked, ecc: Number($('otrEcc').value) || 15 });
+  runInteractive(runOTR, { posture: Number($('otrPosture').value) || 0, cover: $('otrCover').checked, align: $('otrAlign').checked, ecc: Number($('otrEcc').value) || 15 }, (res) => {
+    // the SVV is measured once, in the SVV test: use the subject's latest SVV result
+    const sid = res.subject?.id || '';
+    const v = results.find(r => r.type === 'svv' && (r.subject?.id || '') === sid && r.analysis?.svv);
+    if (v) res.svvRef = { ...v.analysis.svv, id: v.id, created: v.created };
+  });
 });
 
 $('btnDiplopia').addEventListener('click', async () => {
@@ -630,16 +636,40 @@ $('btnCsvAll').addEventListener('click', () => {
   if (!results.length) return toast('No results yet.');
   download(new Blob([metricsCSV(results)], { type: 'text/csv' }), `webeye_metrics_${subjTag()}_${stamp()}.csv`);
 });
-// report branding: logo (downscaled PNG data URL) and heading, kept in localStorage
-const BRAND = { logo: localStorage.getItem('webeye.logo') || '', heading: localStorage.getItem('webeye.heading') || '' };
+// report branding: logo (downscaled PNG data URL) and heading, kept in localStorage.
+// Stored logo '' = the default COPHE logo (img/logo.png), 'none' = no logo, otherwise a custom data URL.
+const DEFAULT_LOGO = 'img/logo.png';
+const BRAND = { stored: localStorage.getItem('webeye.logo') || '', logo: '', heading: localStorage.getItem('webeye.heading') || '' };
+let defaultLogoURL = '';
+async function loadDefaultLogo() {
+  if (defaultLogoURL) return defaultLogoURL;
+  try {
+    const img = new Image();
+    await new Promise((r, j) => { img.onload = r; img.onerror = j; img.src = DEFAULT_LOGO; });
+    const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext('2d').drawImage(img, 0, 0);
+    defaultLogoURL = c.toDataURL('image/png');
+  } catch { defaultLogoURL = ''; }
+  return defaultLogoURL;
+}
 function showBrand() {
-  $('logoPreview').hidden = !BRAND.logo; $('logoClear').hidden = !BRAND.logo;
-  if (BRAND.logo) { $('logoPreview').src = BRAND.logo; $('printLogo').src = BRAND.logo; }
-  $('printLogo').hidden = !BRAND.logo;
+  const custom = BRAND.stored && BRAND.stored !== 'none';
+  BRAND.logo = BRAND.stored === 'none' ? '' : custom ? BRAND.stored : defaultLogoURL;
+  const src = BRAND.stored === 'none' ? '' : custom ? BRAND.stored : DEFAULT_LOGO;
+  $('logoPreview').hidden = !src; $('logoClear').hidden = !src; $('logoDefault').hidden = !BRAND.stored;
+  if (src) { $('logoPreview').src = src; $('printLogo').src = src; }
+  $('printLogo').hidden = !src;
   $('printHeading').textContent = BRAND.heading;
   $('reportHeading').value = BRAND.heading;
 }
+function setLogo(v) {
+  BRAND.stored = v;
+  try { if (v) localStorage.setItem('webeye.logo', v); else localStorage.removeItem('webeye.logo'); }
+  catch { toast('Logo too large to remember – it will be used until the page is reloaded.'); }
+  showBrand();
+}
 showBrand();
+loadDefaultLogo().then(showBrand);
 $('logoFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
@@ -652,19 +682,19 @@ $('logoFile').addEventListener('change', async (e) => {
     c.width = Math.max(1, Math.round((img.naturalWidth || 600) * k)); c.height = Math.max(1, Math.round((img.naturalHeight || 300) * k));
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     URL.revokeObjectURL(url);
-    BRAND.logo = c.toDataURL('image/png');
-    try { localStorage.setItem('webeye.logo', BRAND.logo); } catch { toast('Logo too large to remember – it will be used until the page is reloaded.'); }
-    showBrand();
+    setLogo(c.toDataURL('image/png'));
     toast('Logo added to the report.');
   } catch (err) { toast('Could not read that image: ' + esc(err.message)); }
 });
-$('logoClear').addEventListener('click', () => { BRAND.logo = ''; localStorage.removeItem('webeye.logo'); showBrand(); });
+$('logoClear').addEventListener('click', () => setLogo('none'));
+$('logoDefault').addEventListener('click', () => setLogo(''));
 $('reportHeading').addEventListener('input', (e) => { BRAND.heading = e.target.value.trim(); localStorage.setItem('webeye.heading', BRAND.heading); $('printHeading').textContent = BRAND.heading; });
 
 $('btnPdf').addEventListener('click', async () => {
   if (!results.length) return toast('No results yet.');
   const b = $('btnPdf'); b.disabled = true;
   try {
+    if (!BRAND.stored) { await loadDefaultLogo(); showBrand(); }
     const blob = await exportPDF(results, app.subject(), (m) => { b.textContent = m; }, { logo: BRAND.logo, heading: BRAND.heading });
     download(blob, `webeye_report_${subjTag()}_${stamp()}.pdf`);
   } catch (e) { console.error(e); toast('PDF export failed: ' + esc(e.message) + ' – using the print dialog instead.'); $('btnPrint').click(); }

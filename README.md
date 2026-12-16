@@ -42,7 +42,7 @@ Nothing is uploaded: video is processed in the browser, and results are stored l
 | **VOR** | Fixate a target while turning the head side-to-side (or nodding) to a metronome; voice/beep cues. | Slow-phase VOR gain (eye vs head velocity) per direction, asymmetry, catch-up saccade rate. |
 | **Convergence & near reflex** | Alternate between a far dot and a near target: nose tip, finger, or **small print at 20–25 cm** (accommodative target; the subject then says whether it was sharp). | Convergence amplitude per eye, asymmetry, how long convergence is held, near pupil constriction; with small print the **near triad** (convergence, accommodation, miosis) and **light–near dissociation** (compared with the subject's light-reflex result). |
 | **Diplopia chart (red-cyan)** | Red-cyan glasses with the **red lens over the left eye**; the subject places a line seen by one eye over a line seen by the other in 9 positions (mouse/touch/keys, with tilt), for each eye. | Hess/Lancaster-style chart for each eye, deviation in degrees and prism dioptres, torsion, under-/over-acting muscles, chart-point CSV. |
-| **Head tilt, skew deviation & ocular tilt reaction** | (1) Natural head posture measured by the webcam; (2) subjective visual vertical; (3) with red-cyan glasses (red over the left eye) a red and a cyan half-line are lined up straight ahead, in right and left gaze and with the head tilted to each shoulder. | Head tilt, SVV, vertical deviation (skew / hypertropia) and cyclodeviation in each condition, **Parks–Bielschowsky three-step test**, skew deviation vs superior-oblique palsy, and the **ocular tilt reaction** (side and lesion localisation). |
+| **Head tilt, skew deviation & ocular tilt reaction** | (1) Natural head posture and the **vertical alignment of the eyes during fixation**, measured by the webcam; (2) a webcam **cover test**: the subject covers one eye and then the other with a hand while the camera watches the uncovered eye; (3) with red-cyan glasses (red over the left eye) a red and a cyan half-line are lined up straight ahead, in right and left gaze and with the head tilted to each shoulder. The vertical-line (SVV) part of the triad is **not repeated** here: it is taken from the subject's latest *Subjective visual vertical* test. | Head tilt, vertical misalignment during fixation, **cover-test refixation** (vertical tropia = skew / hypertropia; eso / exo), vertical deviation and cyclodeviation in each glasses condition, **Parks–Bielschowsky three-step test**, skew deviation vs superior-oblique palsy, and the **ocular tilt reaction** (side and lesion localisation). |
 | **Subjective visual vertical** | A single line in a dark room is turned until it looks vertical, from random starting tilts; optionally each eye alone. | Mean SVV tilt (normal ±2.5°) and SD, per eye, head tilt during the settings, interpretation. |
 | **Antisaccades** | Look to the *opposite* side of a flashed cue (optional gap and practice trials). | Error rate (age-adjusted threshold), correct antisaccade latency, error correction rate. |
 | **Blink rate** | Rest (look at the screen) and/or talking condition. | Blinks per minute vs norms, inter-blink interval, prolonged blinks/closures, incomplete closure per eye. |
@@ -58,8 +58,16 @@ pendular, infantile, dissociated (INO), see-saw, periodic alternating, or possib
 **Full battery.** The *Full battery* section at the end of the tests page runs any ticked combination of the eye-movement
 and clinical tests one after another.
 
-**Report logo.** On *Results & data*, *Report logo…* adds a logo (and *Report heading* a clinic / lab name) to the PDF
-report and the printed page. Both are stored only in this browser.
+**Vertical alignment / skew.** Whenever the eyes fixate a central target (fixation test, primary position of the 9-gaze
+test, the tilt / skew test) the vertical positions of the two irises are compared. A difference of 2° or more is reported as
+a possible vertical misalignment such as a **skew deviation**, with a pointer to the cover test. In the 9-gaze test a
+vertical deviation that reverses between right and left gaze is reported as alternating skew (abducting eye higher) or a
+bilateral IV-nerve pattern (adducting eye higher). Facial asymmetry can mimic a small misalignment, so the cover test is the
+stronger evidence.
+
+**Logo.** The page, favicon and PDF report use the COPHE logo (`img/logo.png`) by default. On *Results & data*,
+*Custom logo…* replaces it, *Remove logo* leaves it out and *Use COPHE logo* brings it back; *Report heading* adds a
+clinic / lab name. These choices are stored only in this browser.
 
 Notes and limits for these modules:
 
@@ -67,7 +75,9 @@ Notes and limits for these modules:
   so measurements may be missing (the result says how many frames were measurable). An infrared camera works best. RAPD
   (swinging flashlight) cannot be tested from a screen.
 * Lid and pupil values in mm assume an 11.7 mm iris diameter; treat them as approximate and compare within a subject.
-* SVV and the tilt / skew test need a dark room (screen edges are a visual cue). The red-cyan alignment measures where one
+* The SVV test needs a dark room (screen edges are a visual cue); the tilt / skew test lights the face with a grey screen
+  for the camera steps. The webcam cover test detects refixations of about 1.5° (≈ 3 PD) and more; smaller tropias and
+  phorias need a clinical cover test. The red-cyan alignment measures where one
   eye points relative to the other (Lancaster principle) and needs normal retinal correspondence; the upright–supine test,
   fundus torsion and the head-impulse test still need to be done clinically.
 * Nystagmus classification uses only horizontal and vertical eye traces: torsion and nystagmus smaller than ~1° are missed.
@@ -128,6 +138,7 @@ js/plots.js       trace plots
 js/heatmap.js     heatmap density, fixations, scan-path, replay video
 js/store.js       IndexedDB persistence
 js/app.js         wiring
+img/logo.png      default logo (page, report); img/favicon.png
 ```
 
 ## Data formats

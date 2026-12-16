@@ -1,4 +1,6 @@
-// Analysis of the subjective visual vertical (SVV) and the ocular tilt reaction (OTR) modules.
+// Analysis of the subjective visual vertical (SVV) and the ocular tilt reaction (OTR) modules, and the objective
+// (webcam) vertical alignment of the eyes: cover test and the static vertical misalignment during fixation.
+import { approxDeg } from './gaze.js';
 const fin = Number.isFinite;
 const median = (a) => { const f = a.filter(fin).sort((x, y) => x - y); if (!f.length) return NaN; const m = f.length >> 1; return f.length % 2 ? f[m] : (f[m - 1] + f[m]) / 2; };
 const mean = (a) => { const f = a.filter(fin); return f.length ? f.reduce((s, x) => s + x, 0) / f.length : NaN; };
@@ -51,13 +53,59 @@ export function analyseSVV(res) {
   if (summary.some(v => v.level !== 'good')) notes.push(SVV_LOC);
   notes.push(`Sign: + = line set clockwise as seen by the subject (top toward their right). Normal static SVV in darkness ≈ 0 ± ${SVV_NORMAL}°. The screen edges and room can act as visual cues – the room should be dark. Visual cues can partly mask a mild tilt.`);
   if (!summary.length) summary.push({ level: 'warning', text: 'No settings recorded.' });
+  const main = stats.both || stats[conds[0]];
   return {
     summary, notes, plots: [],
+    svv: main ? { mean: main.mean, sd: main.sd, n: main.n, head: main.head, cond: stats.both ? 'both' : conds[0] } : null,
     tables: [{ title: 'Subjective visual vertical', cols: ['Eyes', 'Settings', 'Mean °', 'SD °', 'Head tilt ° (webcam)'], rows },
       { title: 'Individual settings', cols: ['Eyes', '#', 'Start °', 'Setting °', 'Time s', 'Head tilt °'], rows: T.map(t => [name[t.cond] || t.cond, t.trial, sgn1(t.start), sgn1(t.setting), f1(t.rt), sgn1(t.headTilt)]) }],
     figures: [svvFigure(T, 'SVV settings (subject\'s view) – grey = true vertical')],
   };
 }
+
+
+// ---------------------------------------------------------------- objective vertical alignment (webcam)
+// Static estimate: difference between the eyes' vertical iris positions (anatomical approximation, + = right eye
+// higher) while both fixate the same target. Facial asymmetry biases it, so it is only a screening estimate.
+export function verticalMisalignment(samples) {
+  const d = [];
+  for (const s of samples) if ((s.face ?? 1) && !(s.blink ?? s.b) && fin(s.VR) && fin(s.VL)) d.push(approxDeg(s.VL) - approxDeg(s.VR));
+  return d.length >= 10 ? { deg: median(d), n: d.length, sd: sd(d) } : null;
+}
+export const VMIS_FLAG = 2;              // static vertical misalignment flagged at ≥ 2° (≈ 3.5 PD)
+export function vmisText(v, where) {
+  if (!v || !fin(v.deg)) return null;
+  const hi = v.deg > 0 ? 'right' : 'left';
+  return Math.abs(v.deg) >= VMIS_FLAG
+    ? `Vertical alignment of the eyes ${where}: the <b>${hi} eye sits ${f1(Math.abs(v.deg))}° (≈ ${f1(Math.abs(PD(v.deg)), 0)} PD) higher</b> (webcam estimate). A vertical misalignment such as a <b>skew deviation</b> or hypertropia is possible – confirm with the cover test in the <i>head tilt / skew</i> module (facial asymmetry can mimic this).`
+    : null;
+}
+
+// Cover test: movement of the uncovered eye when the other eye is covered (eye-in-head, degrees; + x = subject's
+// right, + y = down). Right eye moves down when the left is covered → the right eye was higher (right hypertropia).
+function coverTest(res) {
+  const E = res.eye; if (!E?.samples?.length) return null;
+  const k = res.rawK;
+  const deg = (key, d) => (fin(d) ? (k && k[key] ? k[key] * d : approxDeg(d)) : NaN);
+  const ph = (n) => E.phases.find(p => p.name === n);
+  // the covered eye often reads as 'closed', so in the cover phases only the uncovered eye's lid must be open
+  const open = (s, eye) => (eye && fin(s[eye]) ? s[eye] < 0.55 : !s.b);
+  const win = (n, from, eye) => { const p = ph(n); if (!p) return []; return E.samples.filter(s => s.ph === n && open(s, eye) && s.t >= p.t0 + from && s.t <= (p.t1 ?? p.t0 + p.dur)); };
+  const med = (arr, key) => median(arr.map(s => s[key]));
+  const base = win('base', 1), cL = win('coverL', 1.8, 'bR'), o1 = win('open1', 1.2), cR = win('coverR', 1.8, 'bL');
+  const out = { nBase: base.length, nCL: cL.length, nCR: cR.length };
+  if (base.length >= 8 && cL.length >= 8) { out.R = { x: deg('HR', med(cL, 'HR') - med(base, 'HR')), y: deg('VR', med(cL, 'VR') - med(base, 'VR')) }; }
+  const ref = o1.length >= 8 ? o1 : base;
+  if (ref.length >= 8 && cR.length >= 8) { out.L = { x: deg('HL', med(cR, 'HL') - med(ref, 'HL')), y: deg('VL', med(cR, 'VL') - med(ref, 'VL')) }; }
+  if (!out.R && !out.L) return { ...out, ok: false };
+  // right-hyper estimate from each eye's refixation; eso (+) / exo (−) likewise
+  const hyp = [], eso = [];
+  if (out.R) { hyp.push(out.R.y); eso.push(out.R.x); }
+  if (out.L) { hyp.push(-out.L.y); eso.push(-out.L.x); }
+  const pick = (a) => a.reduce((m, v) => (Math.abs(v) > Math.abs(m) ? v : m), 0);
+  return { ...out, ok: true, hyperR: pick(hyp), eso: pick(eso) };
+}
+export const COVER_V = 1.5, COVER_H = 2.5;   // refixation thresholds (°) for a webcam cover test
 
 // Parks–Bielschowsky three-step test: hyper eye; worse in right or left gaze; worse on right or left head tilt.
 const THREE_STEP = {
@@ -76,11 +124,37 @@ export function analyseOTR(res) {
     const abn = Math.abs(headT) >= TILT_ABN;
     summary.push({ level: abn ? 'warning' : 'good', text: `Habitual head posture: ${Math.abs(headT) < 1 ? 'upright' : `tilted <b>${f1(Math.abs(headT))}°</b> toward the ${side(headT)} shoulder`} (webcam)${abn ? ' – abnormal head tilt.' : '.'}` });
   } else notes.push('Head posture was not measured (no camera).');
-  // 2. SVV
+  // 2. SVV: from this result (older versions) or from the subject's separate SVV test
   const S = T.filter(t => t.part === 'svv');
-  const svv = svvStats(S);
-  svvFindings(svv, 'both eyes', summary, notes);
-  if (S.length) figures.push(svvFigure(S, 'SVV settings (subject\'s view) – grey = true vertical'));
+  let svv = svvStats(S);
+  if (S.length) { svvFindings(svv, 'both eyes', summary, notes); figures.push(svvFigure(S, 'SVV settings (subject\'s view) – grey = true vertical')); }
+  else if (res.svvRef && fin(res.svvRef.mean)) {
+    svv = { n: res.svvRef.n, mean: res.svvRef.mean, sd: res.svvRef.sd, head: res.svvRef.head };
+    svvFindings(svv, `SVV test of ${new Date(res.svvRef.created).toLocaleDateString()}`, summary, notes);
+  } else notes.push('No SVV result for this subject – run the <b>Subjective visual vertical</b> test to complete the ocular-tilt assessment (the head-tilt / skew analysis below is done without it).');
+  // 2b. objective eye alignment (webcam): static estimate and cover test
+  const fixS = (res.eye?.samples || []).filter(s => s.ph === 'posture' || s.ph === 'base');
+  const vm = verticalMisalignment(fixS);
+  const ct = coverTest(res);
+  let coverHyper = NaN;
+  if (ct?.ok) {
+    const v = ct.hyperR, h = ct.eso;
+    coverHyper = Math.abs(v) >= COVER_V ? v : 0;
+    const parts = [];
+    if (ct.R) parts.push(`right eye moved ${f1(Math.abs(ct.R.y))}° ${ct.R.y > 0 ? 'down' : 'up'} / ${f1(Math.abs(ct.R.x))}° ${ct.R.x > 0 ? 'out' : 'in'} when the left eye was covered`);
+    if (ct.L) parts.push(`left eye moved ${f1(Math.abs(ct.L.y))}° ${ct.L.y > 0 ? 'down' : 'up'} / ${f1(Math.abs(ct.L.x))}° ${ct.L.x < 0 ? 'out' : 'in'} when the right eye was covered`);
+    if (Math.abs(v) >= COVER_V) summary.push({ level: 'critical', text: `<b>Cover test: vertical misalignment – ${v > 0 ? 'right' : 'left'} hypertropia ≈ ${f1(Math.abs(v))}° (${f1(Math.abs(PD(v)), 0)} PD)</b> (${parts.join('; ')}). A vertical tropia with an otherwise normal ocular motility suggests a <b>skew deviation</b> (supranuclear / brainstem–cerebellar); a IV-nerve (superior oblique) palsy is the main alternative – see the three-step test below.` });
+    else if (Math.abs(v) >= 1) notes.push(`Cover test: possible small vertical refixation (${f1(Math.abs(v))}°, ${v > 0 ? 'right' : 'left'} eye higher) – below the reliable webcam threshold (${COVER_V}°).`);
+    else summary.push({ level: 'good', text: `Cover test: no vertical refixation movement (≤ ${f1(Math.max(Math.abs(ct.R?.y ?? 0), Math.abs(ct.L?.y ?? 0)))}°) – no skew deviation / vertical tropia detected.` });
+    if (Math.abs(h) >= COVER_H) summary.push({ level: 'warning', text: `Cover test: horizontal refixation of ${f1(Math.abs(h))}° (≈ ${f1(Math.abs(PD(h)), 0)} PD) – ${h > 0 ? 'esotropia' : 'exotropia'} (manifest horizontal deviation).` });
+    tables.push({ title: 'Cover test (movement of the uncovered eye, webcam)', cols: ['Eye covered', 'Uncovered eye moved: vertical °', 'horizontal °', 'Samples'],
+      rows: [['left', ct.R ? `${sgn1(ct.R.y)} (${ct.R.y > 0 ? 'down' : 'up'})` : '–', ct.R ? `${sgn1(ct.R.x)} (${ct.R.x > 0 ? 'out' : 'in'})` : '–', ct.nCL], ['right', ct.L ? `${sgn1(ct.L.y)} (${ct.L.y > 0 ? 'down' : 'up'})` : '–', ct.L ? `${sgn1(ct.L.x)} (${ct.L.x < 0 ? 'out' : 'in'})` : '–', ct.nCR]] });
+  } else if (ct && !ct.ok) notes.push('Cover test: the uncovered eye could not be tracked well enough (face lost while covering?) – repeat with the hand held further from the nose, face well lit.');
+  if (vm) {
+    const t = vmisText(vm, 'during fixation');
+    if (t && !(Math.abs(coverHyper) >= COVER_V)) notes.push(t.replace(' – confirm with the cover test in the <i>head tilt / skew</i> module', ''));
+    else if (!t) notes.push(`Static vertical alignment during fixation: ${f1(Math.abs(vm.deg))}°${Math.abs(vm.deg) >= 0.1 ? ` (${vm.deg > 0 ? 'right' : 'left'} eye higher)` : ''} – within the webcam's normal range (< ${VMIS_FLAG}°).`);
+  }
   // 3. alignment (three-step test, cyclodeviation)
   const A = {};
   for (const t of T.filter(t => t.part === 'align' && !t.missing)) A[t.cond] = t;
@@ -138,7 +212,8 @@ export function analyseOTR(res) {
   // OTR triad: head tilt + hypotropic eye + SVV/torsion all toward the same side (the side of the lower ear)
   const comp = [];
   if (fin(headT) && Math.abs(headT) >= TILT_ABN) comp.push({ what: `head tilt ${f1(Math.abs(headT))}° to the ${side(headT)}`, dir: Math.sign(headT) });
-  if (fin(vC) && Math.abs(vC) >= VMIN) comp.push({ what: `${vC > 0 ? 'left' : 'right'} eye lower (skew)`, dir: vC > 0 ? -1 : 1 });
+  const vSkew = fin(vC) && Math.abs(vC) >= VMIN ? vC : fin(coverHyper) && coverHyper ? coverHyper : NaN;
+  if (fin(vSkew)) comp.push({ what: `${vSkew > 0 ? 'left' : 'right'} eye lower (skew${fin(vC) && Math.abs(vC) >= VMIN ? '' : ', cover test'})`, dir: vSkew > 0 ? -1 : 1 });
   if (fin(svv.mean) && Math.abs(svv.mean) > SVV_NORMAL) comp.push({ what: `SVV tilted ${f1(Math.abs(svv.mean))}° to the ${side(svv.mean)}`, dir: Math.sign(svv.mean) });
   if (comp.length >= 2) {
     const dir = Math.sign(comp.reduce((s, c) => s + c.dir, 0));
@@ -148,7 +223,7 @@ export function analyseOTR(res) {
       summary.push({ level: 'critical', text: `<b>${full ? 'Ocular tilt reaction' : 'Partial ocular tilt reaction'} toward the ${side(dir)}</b> (${side(dir)} ear down): ${agree.map(c => c.what).join(', ')}. Localisation: a ${side(dir)}-sided peripheral vestibular / lower brainstem (medulla, caudal pons) lesion, or a ${side(-dir)}-sided upper brainstem (rostral pons, midbrain: MLF, interstitial nucleus of Cajal) lesion. Urgent neurological assessment if new.` });
     } else notes.push(`OTR components do not point to one side (${comp.map(c => c.what).join(', ')}).`);
   } else if (comp.length === 1) notes.push(`Only one ocular-tilt component present (${comp[0].what}) – no ocular tilt reaction.`);
-  else if (fin(headT) || S.length || fin(vC)) summary.push({ level: 'good', text: 'No ocular tilt reaction: no abnormal head tilt, skew deviation or SVV tilt detected.' });
+  else if (fin(headT) || fin(svv.mean) || fin(vC) || ct?.ok) summary.push({ level: 'good', text: 'No ocular tilt reaction: no abnormal head tilt, skew deviation or SVV tilt detected.' });
   if (S.length) tables.push({ title: 'SVV settings', cols: ['#', 'Start °', 'Setting °', 'Head tilt °'], rows: S.map(t => [t.trial, sgn1(t.start), sgn1(t.setting), sgn1(t.headTilt)]) });
   notes.push('Vertical deviation from the red-cyan alignment: where the right eye points relative to the left (Lancaster principle; needs normal retinal correspondence). Cyclodeviation is the total relative torsion between the eyes (as with a double Maddox rod); + = excyclo. Ocular torsion of both eyes in the same direction (as in an OTR) shows in the SVV rather than in this relative value.');
   notes.push('Not tested here: the upright–supine test, fundus torsion and the head-impulse test (HINTS) – do them clinically when skew deviation is suspected.');
