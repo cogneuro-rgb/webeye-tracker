@@ -40,7 +40,7 @@ async function jsPDFCtor() {
 const MAP = { '≈': '~', '≥': '>=', '≤': '<=', '→': '->', '←': '<-', '↔': '<->', '↓': 'v', '✓': '', '✕': 'x', '▲': '!', '−': '-', '–': '-', '—': '-', '‘': "'", '’': "'", '“': '"', '”': '"', '•': '-', '…': '...', '●': 'o', '■': '#', '○': 'o', '◎': 'o', 'θ': 'theta', 'λ': 'lambda', '⚠': '!' };
 const latin = (s) => strip(s).replace(/[^\x00-\xff]/g, (c) => MAP[c] ?? '');
 
-export async function exportPDF(results, subject, onProgress = () => {}) {
+export async function exportPDF(results, subject, onProgress = () => {}, brand = {}) {
   const jsPDF = await jsPDFCtor();
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const PW = 210, PH = 297, M = 14, CW = PW - 2 * M;
@@ -93,9 +93,28 @@ export async function exportPDF(results, subject, onProgress = () => {}) {
     y += h + 2;
   };
 
+  // ---- branding (logo + heading)
+  let logo = null;
+  if (brand.logo) {
+    try {
+      const im = new Image();
+      await new Promise((r, j) => { im.onload = r; im.onerror = j; im.src = brand.logo; });
+      logo = { src: brand.logo, ar: im.naturalWidth / im.naturalHeight || 2 };
+    } catch (e) { console.warn('logo', e); }
+  }
+  const logoAt = (x, yTop, maxH, maxW) => {
+    if (!logo) return 0;
+    let h = maxH, w = h * logo.ar;
+    if (w > maxW) { w = maxW; h = w / logo.ar; }
+    doc.addImage(logo.src, 'PNG', x - w, yTop, w, h);
+    return h;
+  };
   // ---- cover / summary
+  const lh0 = logoAt(PW - M, y, 18, 60);
+  if (brand.heading) { doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(92, 97, 104); doc.text(latin(brand.heading), M, y + 4); y += 7; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(25, 25, 25);
   doc.text('WebEye – eye examination summary', M, y + 6); y += 10;
+  y = Math.max(y, M + lh0 + 2);
   para(`Subject: ${subject.id || '—'}${subject.age ? ` · age ${subject.age}` : ''} · report generated ${new Date().toLocaleString()} · ${results.length} test(s)`, { size: 9.5 });
   if (subject.notes) para(`Notes: ${subject.notes}`, { size: 9 });
   para('Automated screening from webcam data (approx. 1–2° accuracy, 30–60 fps). Research / educational tool – not a medical device; confirm all findings clinically.', { size: 8.5, color: [168, 111, 0] });
@@ -134,7 +153,8 @@ export async function exportPDF(results, subject, onProgress = () => {}) {
   const n = doc.getNumberOfPages();
   for (let p = 1; p <= n; p++) {
     doc.setPage(p); doc.setFontSize(7.5); doc.setTextColor(120, 120, 120); doc.setFont('helvetica', 'normal');
-    doc.text(`WebEye · ${latin(subject.id || 'anonymous')} · page ${p}/${n}`, PW - M, PH - 6, { align: 'right' });
+    doc.text(`${brand.heading ? latin(brand.heading) + ' · ' : ''}WebEye · ${latin(subject.id || 'anonymous')} · page ${p}/${n}`, PW - M, PH - 6, { align: 'right' });
+    if (p > 1) logoAt(PW - M, 3.5, 8, 40);
   }
   return doc.output('blob');
 }

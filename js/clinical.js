@@ -17,7 +17,25 @@ function text(st, str, x, y, { size = 28, color = null, align = 'center', alpha 
 }
 
 // ---------------------------------------------------------------- 1. nine diagnostic positions of gaze
+const SAY9 = { C: 'Look straight into the camera', R: 'Look to your right', UR: 'Look up and to your right', U: 'Look up', UL: 'Look up and to your left',
+  L: 'Look to your left', DL: 'Look down and to your left', D: 'Look down', DR: 'Look down and to your right' };
+function arrow(c, x0, y0, x1, y1, w, col) {
+  const a = Math.atan2(y1 - y0, x1 - x0), hl = w * 3.2;
+  c.save(); c.strokeStyle = col; c.fillStyle = col; c.lineWidth = w; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1 - Math.cos(a) * hl * 0.8, y1 - Math.sin(a) * hl * 0.8); c.stroke();
+  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - hl * Math.cos(a - 0.45), y1 - hl * Math.sin(a - 0.45)); c.lineTo(x1 - hl * Math.cos(a + 0.45), y1 - hl * Math.sin(a + 0.45)); c.closePath(); c.fill();
+  c.restore();
+}
+function cameraIcon(c, x, y, s, col) {
+  c.save(); c.fillStyle = col; c.strokeStyle = col; c.lineWidth = 2;
+  c.beginPath(); c.roundRect ? c.roundRect(x - s, y - s * 0.6, s * 2, s * 1.2, s * 0.25) : c.rect(x - s, y - s * 0.6, s * 2, s * 1.2); c.fill();
+  c.fillStyle = '#222'; c.beginPath(); c.arc(x, y, s * 0.42, 0, Math.PI * 2); c.fill();
+  c.fillStyle = '#6cf'; c.beginPath(); c.arc(x, y, s * 0.2, 0, Math.PI * 2); c.fill();
+  c.restore();
+}
+
 export function buildGaze9(geom, W, H, o) {
+  if (o.mode === 'camera') return buildGaze9Camera(geom, W, H, o);
   const sz = targetSize(geom);
   const segs = ORDER9.map((key) => {
     const p = GAZE9[key];
@@ -32,23 +50,153 @@ export function buildGaze9(geom, W, H, o) {
     intro: 'Follow the dot with your <b>eyes only</b> – keep your head still and facing the screen.<br>It stops at the centre and 8 positions (right, up-right, up, …). Keep your eyes wide open.' };
 }
 
+// Camera-referenced version: no moving target. Text, a large arrow from the camera position and a spoken cue tell the
+// subject where to look (as far as comfortable, head still); the camera is the primary-position reference.
+function buildGaze9Camera(geom, W, H, o) {
+  const camX = W / 2, camY = Math.max(26, H * 0.04);     // webcams usually sit at the top centre of the screen
+  const settle = 1.4;
+  const segs = [];
+  ORDER9.forEach((key, i) => {
+    const p = GAZE9[key];
+    const drawIt = (st, t, dur, ready) => {
+      const c = st.ctx, fg = st.isDark() ? '#fff' : '#111';
+      cameraIcon(c, camX, camY, 16, fg);
+      if (key === 'C') {
+        arrow(c, W / 2, H * 0.5, camX, camY + 30, 8, '#e0402a');
+        text(st, 'Look straight into the CAMERA', W / 2, H * 0.62, { size: 40 });
+      } else {
+        const L = Math.min(W, H) * 0.36, n = Math.hypot(p.sx, p.sy);
+        const x0 = W / 2, y0 = H * 0.5;
+        arrow(c, x0, y0, x0 + p.sx / n * L, y0 + p.sy / n * L, 12, '#e0402a');
+        const words = { R: 'RIGHT', UR: 'UP and RIGHT', U: 'UP', UL: 'UP and LEFT', L: 'LEFT', DL: 'DOWN and LEFT', D: 'DOWN', DR: 'DOWN and RIGHT' }[key];
+        text(st, `Look ${words}`, W / 2 - p.sx * W * 0.18, H * 0.5 - (p.sy || 1) * H * 0.2 + (p.sy ? 0 : H * 0.05), { size: 40 });
+        text(st, 'as far as you comfortably can – keep your head still', W / 2, H - 70, { size: 20, alpha: 0.7 });
+      }
+      text(st, `${i + 1} / 9 · ${ready ? 'hold' : 'move your eyes'} · ${Math.max(0, Math.ceil(dur - t))} s`, W / 2, H - 34, { size: 16, alpha: 0.5 });
+    };
+    segs.push({
+      name: p.name, kind: 'gaze9', dur: o.dur, meta: { pos: key, tdeg: null, settle, ref: 'camera' },
+      photo: o.photos ? { key, from: settle } : null,
+      onStart: () => { if (o.voice) say(SAY9[key]); else beep(key === 'C' ? 660 : 880, 0.12); },
+      draw: (st, t) => drawIt(st, t, o.dur, t >= settle), target: () => null,
+    });
+  });
+  return { type: 'gaze9', label: 'Nine positions of gaze (camera-referenced)', segs, opts: o, noDrift: true,
+    intro: `No moving dot in this version: the <b>camera</b> is the reference.<br>Each position starts with an arrow, written instructions${o.voice ? ' and a spoken cue' : ' and a beep'}: look straight into the camera, then right, up-right, up, … – <b>as far as you comfortably can, with your eyes only</b> – and hold until the next cue (${o.dur} s each).<br>Keep your head still and facing the camera; keep the eyes wide open.` };
+}
+
 // ---------------------------------------------------------------- 2. pupillary light reflex
+// Live view of both eyes with the detected pupil drawn on it, so the examiner can fix the lighting before the test.
+// Resolves when Space / Enter / a tap is pressed (or the stage is closed).
+export function pupilCheckSeg(bgCol, { title = 'Pupil check', minRate = 0.5 } = {}) {
+  return { name: title, kind: 'rest', dur: 0, meta: {}, target: () => null,
+    exec: ({ app, stage, W, H }) => new Promise((resolve) => {
+      const trk = app.tracker, hist = [];
+      const off = trk.on((s) => {
+        hist.push({ t: s.t, ok: s.face && !s.blink, R: Number.isFinite(s.pR), L: Number.isFinite(s.pL) });
+        while (hist.length && hist[0].t < s.t - 2) hist.shift();
+      });
+      const rate = (e) => { const h = hist.filter(x => x.ok); return h.length >= 5 ? h.filter(x => x[e]).length / h.length : NaN; };
+      let done = false;
+      const finish = () => {
+        if (done) return; done = true;
+        off(); removeEventListener('keydown', onKey, true); stage.el.removeEventListener('pointerup', onUp);
+        const rR = rate('R'), rL = rate('L');
+        app.pupilCheck = { R: rR, L: rL, t: Date.now() };
+        resolve({ aborted: stage.aborted });
+      };
+      const onKey = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(); } };
+      const onUp = (e) => { if (e.target.id !== 'stageClose') finish(); };
+      addEventListener('keydown', onKey, true);
+      setTimeout(() => stage.el.addEventListener('pointerup', onUp), 400);
+      const c = stage.ctx;
+      const box = Math.min(W * 0.34, H * 0.42);
+      const loop = () => {
+        if (done) return;
+        if (stage.aborted) return finish();
+        stage.clear(bgCol);
+        const s = trk.latest;
+        const lm = s?._lm, v = trk.video;
+        const rR = rate('R'), rL = rate('L');
+        ['R', 'L'].forEach((e, k) => {
+          const x0 = W / 2 + (k ? 0.08 * box : -1.08 * box), y0 = H * 0.2;
+          c.fillStyle = '#000'; c.fillRect(x0, y0, box, box);
+          if (lm && v && v.videoWidth && trk.mode === 'camera') {
+            // iris centres 468 / 473; the subject's right eye is on the image LEFT unless the camera image is mirrored
+            const ir = [468, 473].map(i => ({ x: lm[i].x * v.videoWidth, y: lm[i].y * v.videoHeight, i }));
+            ir.sort((a, b) => a.x - b.x);
+            const eye = (e === 'R') !== !!trk.mirrored ? ir[0] : ir[1];
+            const ring = eye.i === 468 ? [469, 471] : [474, 476];
+            const rad = Math.hypot((lm[ring[0]].x - lm[ring[1]].x) * v.videoWidth, (lm[ring[0]].y - lm[ring[1]].y) * v.videoHeight) / 2;
+            const side = rad * 5, sc = box / side;
+            c.save(); c.beginPath(); c.rect(x0, y0, box, box); c.clip();
+            if (trk.mirrored) { c.translate(x0 + box, y0); c.scale(-1, 1); } else c.translate(x0, y0);
+            c.drawImage(v, eye.x - side / 2, eye.y - side / 2, side, side, 0, 0, box, box);
+            c.restore();
+            const cx = x0 + box / 2, cy = y0 + box / 2;
+            c.lineWidth = 2; c.strokeStyle = 'rgba(0,220,255,.8)'; c.beginPath(); c.arc(cx, cy, rad * sc, 0, Math.PI * 2); c.stroke();
+            const p = s['p' + e];
+            if (Number.isFinite(p)) { c.strokeStyle = '#3f3'; c.beginPath(); c.arc(cx, cy, p * rad * sc, 0, Math.PI * 2); c.stroke(); }
+          } else {
+            text(stage, trk.mode === 'sim' ? '(simulation)' : 'face not found', x0 + box / 2, y0 + box / 2, { size: 16, color: '#aaa' });
+          }
+          const r = e === 'R' ? rR : rL;
+          const good = r >= 0.8, okish = r >= minRate;
+          const col = !Number.isFinite(r) ? '#aaa' : good ? '#3f3' : okish ? '#fc3' : '#f55';
+          text(stage, `${e === 'R' ? 'Right' : 'Left'} eye: ${Number.isFinite(r) ? (good ? '✓ pupil tracked' : okish ? '~ pupil tracked part of the time' : '✗ pupil NOT tracked') : '…'}${Number.isFinite(r) ? ` (${Math.round(r * 100)}%)` : ''}`,
+            x0 + box / 2, y0 + box + 24, { size: 17, color: col });
+        });
+        const worst = Math.min(Number.isFinite(rR) ? rR : 0, Number.isFinite(rL) ? rL : 0);
+        text(stage, 'Pupil check – green ring = detected pupil, blue ring = iris', W / 2, H * 0.08, { size: 20, color: '#ddd' });
+        if (hist.length > 20 && worst < minRate)
+          text(stage, '⚠ The pupil cannot be tracked reliably.\nTry: a lamp in front of the face (not behind), move closer (30–40 cm), remove glasses, open the eyes wide.\nDark-brown irises often cannot be measured with a normal webcam – an infrared (night-vision) camera works best.',
+            W / 2, y0Txt(), { size: 16, color: '#f77' });
+        text(stage, 'Press Space / tap to continue' + (worst < minRate ? ' anyway' : ''), W / 2, H - 40, { size: 18, color: '#ccc' });
+        requestAnimationFrame(loop);
+      };
+      const y0Txt = () => H * 0.2 + box + 70;
+      loop();
+    }) };
+}
+
+const PLR_BG = { black: ['#000000', 0], dim: ['#1c1c1c', 0.06], grey: ['#3a3a3a', 0.15] };
 export function buildPLR(geom, W, H, o) {
-  const sz = Math.max(8, targetSize(geom) * 0.7);
+  const sz = Math.max(6, targetSize(geom) * 0.5);
+  const [bgCol, bgLum] = PLR_BG[o.bg] || PLR_BG.dim;
+  let trk = null;
+  const grab = (app) => { trk = app.tracker; };
   const dot = (st, col) => { const c = st.ctx; c.fillStyle = col; c.beginPath(); c.arc(W / 2, H / 2, sz / 2, 0, Math.PI * 2); c.fill(); };
-  const segs = [{
-    name: 'Dark adaptation', kind: 'plr', dur: o.adapt, meta: { phase: 'adapt' },
-    draw: (st) => { st.clear('#000'); dot(st, '#701010'); }, target: () => ({ x: W / 2, y: H / 2 }), lum: () => 0,
-  }];
+  // live flag in a corner: is the pupil being tracked right now? (rolling 2-s window)
+  const win = [];
+  const flag = (st, onWhite) => {
+    const s = trk?.latest; if (!s) return;
+    win.push({ t: s.t, ok: s.face && !s.blink, R: Number.isFinite(s.pR), L: Number.isFinite(s.pL) });
+    while (win.length && win[0].t < s.t - 2) win.shift();
+    const h = win.filter(x => x.ok); if (h.length < 5) return;
+    const r = (e) => h.filter(x => x[e]).length / h.length;
+    const bad = ['R', 'L'].filter(e => r(e) < 0.4);
+    if (bad.length) text(st, `⚠ pupil not tracked: ${bad.map(e => (e === 'R' ? 'right' : 'left')).join(' + ')} eye`, 16, H - 18, { size: 13, align: 'left', color: onWhite ? '#b00' : '#f66', alpha: 0.8 });
+  };
+  const segs = [];
+  if (o.check) segs.push(pupilCheckSeg(bgCol));
+  segs.push({ name: 'Dark adaptation', kind: 'plr', dur: o.adapt, meta: { phase: 'adapt' }, onStart: grab,
+    draw: (st, t) => { st.clear(bgCol); dot(st, '#701010'); flag(st); if (t < 4) text(st, 'Keep looking at the red dot', W / 2, H / 2 - 40, { size: 16, color: '#666' }); },
+    target: () => ({ x: W / 2, y: H / 2 }), lum: () => bgLum });
   for (let i = 0; i < o.n; i++) {
     segs.push({
-      name: `Flash ${i + 1}`, kind: 'plr', dur: o.flash + o.interval, meta: { phase: 'flash', trial: i + 1, flash: [0, o.flash] },
-      draw: (st, t) => { if (t < o.flash) { st.clear('#fff'); dot(st, '#555'); } else { st.clear('#000'); dot(st, '#701010'); } },
-      target: () => ({ x: W / 2, y: H / 2 }), lum: (t) => (t < o.flash ? 1 : 0),
+      name: `Flash ${i + 1}`, kind: 'plr', dur: o.flash + o.interval, meta: { phase: 'flash', trial: i + 1, flash: [0, o.flash] }, onStart: grab,
+      draw: (st, t) => { if (t < o.flash) { st.clear('#ffffff'); dot(st, '#bbbbbb'); flag(st, true); } else { st.clear(bgCol); dot(st, '#701010'); flag(st); } },
+      target: () => ({ x: W / 2, y: H / 2 }), lum: (t) => (t < o.flash ? 1 : bgLum),
     });
   }
-  return { type: 'plr', label: 'Pupillary light reflex', segs, pupil: true, noDrift: true, opts: o,
-    intro: `Dim the room lights and sit about 40 cm from the camera with your face evenly lit.<br>Keep looking at the small dot. The screen will flash <b>white ${o.n} times</b> (single ${o.flash}-s flashes).<br><small style="color:#f7b955">⚠ Do not take this test if you have photosensitive epilepsy.</small>` };
+  if (o.light > 0) {
+    segs.push({ name: 'Steady light', kind: 'plr', dur: o.light, meta: { phase: 'light' }, onStart: grab,
+      draw: (st) => { st.clear('#ffffff'); dot(st, '#bbbbbb'); flag(st, true); }, target: () => ({ x: W / 2, y: H / 2 }), lum: () => 1 });
+    segs.push({ name: 'Dark again', kind: 'plr', dur: Math.min(8, o.adapt), meta: { phase: 'dark2' }, onStart: grab,
+      draw: (st) => { st.clear(bgCol); dot(st, '#701010'); flag(st); }, target: () => ({ x: W / 2, y: H / 2 }), lum: () => bgLum });
+  }
+  return { type: 'plr', label: 'Pupillary light reflex', segs, pupil: true, noDrift: true, opts: o, bg: bgCol,
+    intro: `<b>Before you start:</b> turn the <b>screen brightness to maximum</b>, dim the room lights but keep a lamp lighting the face from the front, and sit about <b>30–40 cm</b> from the screen (closer = brighter flash).<br>Keep looking at the small dot. After ${o.adapt} s in the dark the screen flashes <b>white ${o.n} times</b> (${o.flash}-s flashes)${o.light > 0 ? `, then stays white for ${o.light} s and dark again (pupil size in light vs dark)` : ''}.<br><small style="color:#f7b955">⚠ Do not take this test if you have photosensitive epilepsy.</small>` };
 }
 
 // ---------------------------------------------------------------- 3. fatigable ptosis (sustained up-gaze)
@@ -99,21 +247,48 @@ export function buildVOR(geom, W, H, o) {
     intro: 'Keep your eyes on the dot while you move your head, in time with the beeps.<br>Small, smooth movements (about 15–20° each way). Stay facing the camera and keep both eyes visible.' };
 }
 
-// ---------------------------------------------------------------- 5. convergence (dot ↔ nose)
+// ---------------------------------------------------------------- 5. convergence and the near reflex (dot ↔ near target)
+// Near target: nose tip (convergence only), a finger at 10 cm, or small print held at 20–25 cm (an accommodative target:
+// convergence + accommodation + pupil constriction = the near triad).
+const NEAR = {
+  nose: { show: 'Look at the TIP of your NOSE', say: 'Look at your nose', intro: 'the <b>tip of your nose</b>' },
+  finger: { show: 'Look at your FINGER\n(held 10 cm in front of your nose)', say: 'Look at your finger', intro: 'your <b>finger</b> held 10 cm in front of your nose' },
+  card: { show: 'READ the small print\non your card / phone (20–25 cm)', say: 'Read the small print', intro: '<b>small print</b> (a printed page or your phone with small text) held <b>20–25 cm</b> in front of your nose, slightly below eye level so the camera still sees your eyes – read it, keeping it sharp' },
+};
 export function buildConvergence(geom, W, H, o) {
   const sz = targetSize(geom) * 1.3;
   const c = place(geom, W, H, 0, 0);
-  const nearTxt = o.near === 'finger' ? 'Look at your FINGER\n(held 10 cm in front of your nose)' : 'Look at the TIP of your NOSE';
+  const N = NEAR[o.near] || NEAR.nose;
   const far = (i) => ({ name: i ? `Dot (far) ${i}` : 'Dot (far)', kind: 'verg', dur: o.dur, meta: { phase: 'far', cycle: i },
     onStart: () => (o.voice ? say('Look at the dot', { freq: 880 }) : beep(880, 0.15)),
     draw: (st) => st.target(c.x, c.y, sz), target: () => c });
-  const near = (i) => ({ name: `Near ${i}`, kind: 'verg', dur: o.dur, meta: { phase: 'near', cycle: i },
-    onStart: () => (o.voice ? say(o.near === 'finger' ? 'Look at your finger' : 'Look at your nose', { freq: 440 }) : beep(440, 0.25)),
-    draw: (st) => text(st, nearTxt + '\n↓', W / 2, H * 0.4, { size: 34 }), target: () => null });
+  const near = (i) => ({ name: `Near ${i}`, kind: 'verg', dur: o.dur, meta: { phase: 'near', cycle: i, target: o.near },
+    onStart: () => (o.voice ? say(N.say, { freq: 440 }) : beep(440, 0.25)),
+    draw: (st) => text(st, N.show + '\n↓', W / 2, H * 0.4, { size: 34 }), target: () => null });
   const segs = [far(0)];
   for (let i = 1; i <= o.cycles; i++) segs.push(near(i), far(i));
-  return { type: 'convergence', label: 'Convergence (near / far)', segs, pupil: true, opts: o,
-    intro: `Alternate between the <b>dot</b> on the screen and ${o.near === 'finger' ? 'your <b>finger</b> held 10 cm in front of your nose' : 'the <b>tip of your nose</b>'} when you hear the cue (voice or beep).<br>${o.cycles} cycles, ${o.dur} s each. Keep your head still and facing the camera.` };
+  const meta = { answer: null };
+  if (o.near === 'card') segs.push({ name: 'Was the print clear?', kind: 'rest', dur: 0, meta: {}, target: () => null,
+    exec: ({ stage }) => askChoice(stage, 'Could you read the small print <b>clearly</b> (sharp, not blurred)?',
+      [['Y', 'Yes – sharp'], ['B', 'Blurred'], ['N', 'Could not read it']]).then((v) => { meta.answer = v; return { aborted: stage.aborted }; }) });
+  return { type: 'convergence', label: o.near === 'card' ? 'Near reflex (convergence, accommodation, pupils)' : 'Convergence (near / far)', segs, pupil: true, opts: o,
+    finish: (res) => { res.accommodation = meta.answer; },
+    intro: `Alternate between the <b>dot</b> on the screen and ${N.intro} when you hear the cue (voice or beep).<br>${o.cycles} cycles, ${o.dur} s each. Keep your head still and facing the camera.` };
+}
+
+// Simple multiple-choice prompt on the stage (keys = first letter, or click / tap a button).
+export function askChoice(stage, html, options) {
+  return new Promise((resolve) => {
+    stage.clear();
+    stage.message(`${html}<div class="row" style="justify-content:center;margin-top:.8rem">${options.map(([k, l]) => `<button data-k="${k}" class="primary">${l} <kbd>${k}</kbd></button>`).join(' ')}</div>`);
+    let done = false;
+    const end = (v) => { if (done) return; done = true; removeEventListener('keydown', onKey, true); stage.msg.removeEventListener('click', onClick); clearInterval(poll); stage.hideMsg(); resolve(v); };
+    const onKey = (e) => { const k = e.key.toUpperCase(); if (options.some(o => o[0] === k)) { e.preventDefault(); e.stopPropagation(); end(k); } else if (e.key === 'Escape') end(null); };
+    const onClick = (e) => { const b = e.target.closest('button[data-k]'); if (b) { e.stopPropagation(); end(b.dataset.k); } };
+    addEventListener('keydown', onKey, true);
+    stage.msg.addEventListener('click', onClick);
+    const poll = setInterval(() => { if (stage.aborted) end(null); }, 100);
+  });
 }
 
 // ---------------------------------------------------------------- 6. antisaccades

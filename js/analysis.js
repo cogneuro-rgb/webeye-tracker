@@ -1,6 +1,7 @@
 // Signal analysis: saccade / fast-phase detection, nystagmus metrics, pursuit gain, saccade metrics, OKN.
 import { approxDeg, median } from './gaze.js';
 import { analyseClinical, CLINICAL_TYPES } from './analysis2.js';
+import { classifyNystagmus } from './nystagmus.js';
 
 const R2D = 180 / Math.PI;
 const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : NaN;
@@ -169,7 +170,7 @@ function resample(D, P, i0, i1, fs) {
 }
 
 // Pendular oscillation: dominant spectral peak 1–8 Hz of the detrended position.
-function spectralPeak(D, i0, i1, axis) {
+export function spectralPeak(D, i0, i1, axis) {
   const fs = Math.min(60, D.fs);
   const p = resample(D, D[axis], i0, i1, fs);
   const N = p.length;
@@ -281,6 +282,15 @@ function analyseFixation(res, D) {
   if (segs.some(s => !s.empty && s.swjRate > 15)) notes.push('Frequent square-wave jerks (>15/min) – can be normal in elderly; prominent in PSP, cerebellar disease.');
   if (segs.some(s => !s.empty && ((s.ph?.pendular && !s.h.jerk) || (s.pv?.pendular && !s.v.jerk)))) notes.push('Pendular oscillation detected – consider acquired pendular nystagmus (MS, oculopalatal tremor) or infantile nystagmus; also rule out head tremor (keep head stabilised).');
   if (!notes.length) notes.push('No pathological pattern identified at this sensitivity. Webcam tracking misses low-amplitude (<~1°) and torsional nystagmus.');
+  const cls = classifyNystagmus(D, segs.filter(s => !s.empty).map(s => ({ pos: s.pos, name: s.name, i0: s.i0, i1: s.i1, h: s.h, v: s.v, ph: s.ph, pv: s.pv })));
+  if (cls.summary) {
+    summary.unshift(cls.summary); notes.push(...cls.notes);
+    // positions where only the classifier found an oscillation (e.g. disconjugate see-saw, invisible in the binocular average)
+    for (const s of segs) if (!s.empty && cls.positions.includes(s.pos)) {
+      const v = summary.find(x => x.level === 'good' && x.text.startsWith(`${s.name}: no sustained`));
+      if (v) { v.level = 'critical'; v.text = `${s.name}: oscillation found in the individual eyes – see the classification above.`; }
+    }
+  }
 
   const rows = segs.filter(s => !s.empty).map(s => [
     s.name, pct(s.validFrac),
@@ -290,7 +300,8 @@ function analyseFixation(res, D) {
   ]);
   return {
     summary, notes,
-    tables: [{ title: 'Per-position metrics', cols: ['Position', 'Valid', 'H fast phases', 'H beats/s', `H SPV ${U}/s`, `H amp ${U}`, 'V fast phases', 'V beats/s', `V SPV ${U}/s`, 'H spectral peak', 'SWJ /min', `BCEA ${U}²`, `Offset x,y ${U}`], rows }],
+    tables: [...(cls.present ? [{ title: 'Nystagmus classification', cols: ['Feature', 'Finding'], rows: cls.features }] : []),
+      { title: 'Per-position metrics', cols: ['Position', 'Valid', 'H fast phases', 'H beats/s', `H SPV ${U}/s`, `H amp ${U}`, 'V fast phases', 'V beats/s', `V SPV ${U}/s`, 'H spectral peak', 'SWJ /min', `BCEA ${U}²`, `Offset x,y ${U}`], rows }],
     plots: segs.filter(s => !s.empty).map(s => ({ title: s.name, si: s.si, t0: res.segments[s.si].t0, t1: res.segments[s.si].t1, sacc: s.sacc, kind: 'fix' })),
     legend: 'SPV = slow-phase velocity (+ = rightward / downward drift). Fast phases are counted from the velocity-threshold detector; positive horizontal = subject\'s right.',
     segs,

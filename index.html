@@ -230,12 +230,6 @@
     </div>
 
     <div class="card test">
-      <h3>Full battery</h3>
-      <p>Runs fixation → pursuit → saccades → OKN with the settings above (≈ 4–5 min). A short rest screen appears between tests.</p>
-      <button class="primary" data-run="battery">Run full battery</button>
-    </div>
-
-    <div class="card test">
       <h3>Analyse a video <span class="tag">phone slow-mo OK</span></h3>
       <p>Upload a recording of the face (both eyes visible, phone held still – e.g. recorded on a phone during a bedside exam). Iris motion is analysed for nystagmus in approximate degrees.</p>
       <input type="file" id="vidFile" accept="video/*">
@@ -257,24 +251,37 @@
       <h3>9 positions of gaze <span class="tag">photo grid</span></h3>
       <p>The dot visits the centre and 8 positions. Measures how far each eye moves (underacting muscle, incomitance, lid aperture) and makes a <b>labelled PNG grid of eye photographs</b> in the 9 positions (examiner's view).</p>
       <div class="row">
+        <label>Method
+          <select id="g9Mode"><option value="target" selected>Follow the dot on the screen</option><option value="camera">Look relative to the camera (arrows + text)</option></select>
+        </label>
+        <label class="chk"><input type="checkbox" id="g9Voice" checked> Spoken cues</label>
+      </div>
+      <div class="row">
         <label>Seconds each <input id="g9Dur" type="number" value="3" min="2" max="10" step="0.5" style="width:4em"></label>
         <label>Eccentricity (°) <input id="g9Ecc" type="number" value="20" min="8" max="40" style="width:4em"></label>
         <label class="chk"><input type="checkbox" id="g9Photo" checked> Photographs</label>
       </div>
-      <p class="hint">A larger screen or sitting closer (35–45 cm) gives wider gaze angles.</p>
+      <p class="hint">A larger screen or sitting closer (35–45 cm) gives wider gaze angles. <b>Camera</b> method: no target – the subject looks into the camera, then as far as possible in each direction on an arrow / spoken cue (maximal excursions, good for photographs; eccentricity is not used).</p>
       <button class="primary" data-run="gaze9">Run 9-position test</button>
     </div>
 
     <div class="card test">
       <h3>Pupillary light reflex <span class="tag">white flash</span></h3>
-      <p>Dark screen, then full-screen white flashes. Measures pupil size in dark and light, constriction %, latency, constriction velocity and re-dilation, and anisocoria.</p>
+      <p>Dark screen, then full-screen white flashes and a period of steady light. Measures pupil size in <b>dark and light</b> (anisocoria pattern: sympathetic vs parasympathetic), constriction %, latency, constriction velocity and re-dilation. A live <b>pupil check</b> first shows whether the pupils can be tracked.</p>
       <div class="row">
         <label>Flashes <input id="plrN" type="number" value="4" min="1" max="10" style="width:4em"></label>
         <label>Flash (s) <input id="plrFlash" type="number" value="1" min="0.2" max="3" step="0.1" style="width:4em"></label>
         <label>Dark interval (s) <input id="plrInt" type="number" value="6" min="3" max="15" style="width:4em"></label>
         <label>Dark adaptation (s) <input id="plrAdapt" type="number" value="10" min="3" max="60" style="width:4em"></label>
       </div>
-      <p class="hint">⚠ Not for people with photosensitive epilepsy. Works best with light-coloured irises; dim room, face lit from the front.</p>
+      <div class="row">
+        <label>Steady light (s) <input id="plrLight" type="number" value="6" min="0" max="20" style="width:4em"></label>
+        <label>Dark screen
+          <select id="plrBg"><option value="black">Black (strongest contrast)</option><option value="dim" selected>Very dim grey</option><option value="grey">Dim grey (face better lit)</option></select>
+        </label>
+        <label class="chk"><input type="checkbox" id="plrCheck" checked> Pupil check first</label>
+      </div>
+      <p class="hint">For the brightest flash: screen brightness at <b>maximum</b>, sit 30–40 cm away, room dim but the face lit by a lamp from the front. ⚠ Not for people with photosensitive epilepsy. Dark-brown irises are often hard to measure with a normal webcam – the test warns when the pupil is not tracked.</p>
       <button class="primary" data-run="plr">Run light-reflex test</button>
     </div>
 
@@ -308,15 +315,15 @@
     </div>
 
     <div class="card test">
-      <h3>Convergence <span class="tag">near / far</span></h3>
-      <p>Alternate between the dot and the tip of the nose on a spoken / beep cue. Measures adduction of each eye, total vergence, latency, whether convergence is held, and the near pupil response.</p>
+      <h3>Convergence &amp; near reflex <span class="tag">near / far</span></h3>
+      <p>Alternate between the dot and a near target on a spoken / beep cue. Measures adduction of each eye, total vergence, latency, whether convergence is held, and the near pupil constriction. With <b>small print at 20–25 cm</b> it tests the <b>near (accommodation) reflex</b> – convergence + accommodation (print sharp?) + miosis – and compares the pupil's near response with its light response (<b>light–near dissociation</b>) when a light-reflex test was run for the same subject.</p>
       <div class="row">
         <label>Cycles <input id="cvCycles" type="number" value="3" min="1" max="8" style="width:4em"></label>
         <label>Seconds per phase <input id="cvDur" type="number" value="4" min="2" max="10" style="width:4em"></label>
       </div>
       <div class="row">
         <label>Near target
-          <select id="cvNear"><option value="nose" selected>Tip of the nose</option><option value="finger">Finger 10 cm from nose</option></select>
+          <select id="cvNear"><option value="nose" selected>Tip of the nose</option><option value="finger">Finger 10 cm from nose</option><option value="card">Small print at 20–25 cm (accommodation)</option></select>
         </label>
         <label class="chk"><input type="checkbox" id="cvVoice" checked> Spoken cues</label>
       </div>
@@ -325,16 +332,39 @@
 
     <div class="card test">
       <h3>Diplopia chart <span class="tag">red-cyan glasses</span></h3>
-      <p>Lancaster / Hess-type chart: one eye sees a red target, the other a cyan cursor you place on it, in 9 positions and for each eye. Plots eso/exo and vertical deviation (° and prism dioptres), torsion, and suggests the underacting muscle.</p>
+      <p>Wear the glasses with the <b style="color:#e33">red lens over the LEFT eye</b> (cyan over the right). Lancaster / Hess-type chart: one eye sees a red target, the other a cyan cursor you place on it, in 9 positions and for each eye. Plots eso/exo and vertical deviation (° and prism dioptres), torsion, and suggests the underacting muscle.</p>
       <div class="row">
-        <label>Red lens over
-          <select id="dpRed"><option value="R" selected>Right eye</option><option value="L">Left eye</option></select>
-        </label>
         <label>Eccentricity (°) <input id="dpEcc" type="number" value="15" min="5" max="35" style="width:4em"></label>
         <label class="chk"><input type="checkbox" id="dpLines" checked> Lines (measure tilt)</label>
       </div>
       <p class="hint">No camera needed – a mouse / touch screen is. Use the viewing distance from <b>Camera &amp; setup</b>.</p>
       <button class="primary" id="btnDiplopia">Run diplopia chart</button>
+    </div>
+
+    <div class="card test">
+      <h3>Head tilt, skew deviation &amp; ocular tilt reaction <span class="tag">red-cyan glasses</span></h3>
+      <p>(1) Habitual <b>head tilt</b> measured by the webcam; (2) <b>subjective visual vertical</b>; (3) with red-cyan glasses (red over the <b>left</b> eye) the subject lines up a red and a cyan line straight ahead, in right / left gaze and with the head tilted to each shoulder – <b>vertical deviation (skew)</b>, <b>cyclodeviation</b> and the <b>three-step test</b>. Reports skew deviation vs IV-nerve palsy and the <b>ocular tilt reaction</b> (side and localisation).</p>
+      <div class="row">
+        <label>Posture (s) <input id="otrPosture" type="number" value="8" min="0" max="30" style="width:4em"></label>
+        <label>SVV settings <input id="otrSvv" type="number" value="6" min="0" max="20" style="width:4em"></label>
+        <label>Side gaze (°) <input id="otrEcc" type="number" value="15" min="8" max="30" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="otrAlign" checked> Alignment (glasses)</label>
+      </div>
+      <p class="hint">Camera on for the head-tilt measurement. Dim room. Mouse, keys or touch to adjust the lines.</p>
+      <button class="primary" id="btnOTR">Run tilt / skew test</button>
+    </div>
+
+    <div class="card test">
+      <h3>Subjective visual vertical <span class="tag">SVV</span></h3>
+      <p>A single line in the dark: the subject turns it until it looks vertical, from random starting tilts. Reports the mean SVV tilt (normal ±2.5°) and its variability, with the head tilt measured by the webcam during each setting. Optionally each eye separately (cyclotorsion difference).</p>
+      <div class="row">
+        <label>Settings <input id="svvN" type="number" value="8" min="2" max="20" style="width:4em"></label>
+        <label>Eyes
+          <select id="svvEyes"><option value="both" selected>Both eyes</option><option value="each">Both, then each eye</option></select>
+        </label>
+      </div>
+      <p class="hint">Make the room as dark as possible (no visible edges); head upright.</p>
+      <button class="primary" id="btnSVV">Run SVV test</button>
     </div>
 
     <div class="card test">
@@ -387,6 +417,31 @@
       <canvas id="nvPreview" class="nvPreview" hidden></canvas>
       <div id="nvStatus" class="muted"></div>
     </div>
+  </div>
+
+  <h2 class="sectionTitle">Full battery</h2>
+  <div class="card test battery">
+    <p>Runs the ticked tests one after another with the settings in their cards above. A start screen appears before each test, so the subject can rest in between. The default (fixation → pursuit → saccades → OKN) takes ≈ 4–5 min.</p>
+    <div class="row batteryList" id="batteryList">
+      <span class="muted">Eye movements:</span>
+      <label class="chk"><input type="checkbox" id="bat_fixation" value="fixation" checked> Fixation</label>
+      <label class="chk"><input type="checkbox" id="bat_pursuit" value="pursuit" checked> Pursuit</label>
+      <label class="chk"><input type="checkbox" id="bat_saccade" value="saccade" checked> Saccades</label>
+      <label class="chk"><input type="checkbox" id="bat_okn" value="okn" checked> OKN</label>
+    </div>
+    <div class="row batteryList">
+      <span class="muted">Clinical:</span>
+      <label class="chk"><input type="checkbox" id="bat_gaze9" value="gaze9"> 9 positions</label>
+      <label class="chk"><input type="checkbox" id="bat_plr" value="plr"> Light reflex</label>
+      <label class="chk"><input type="checkbox" id="bat_ptosis" value="ptosis"> Ptosis</label>
+      <label class="chk"><input type="checkbox" id="bat_vor" value="vor"> VOR</label>
+      <label class="chk"><input type="checkbox" id="bat_convergence" value="convergence"> Convergence</label>
+      <label class="chk"><input type="checkbox" id="bat_antisaccade" value="antisaccade"> Antisaccades</label>
+      <label class="chk"><input type="checkbox" id="bat_blink" value="blink"> Blink rate</label>
+      <label class="chk"><input type="checkbox" id="bat_mot" value="mot"> Object tracking</label>
+    </div>
+    <p class="hint">The interactive tests (diplopia chart, tilt / skew, SVV) and the nystagmus recorder are run from their own cards.</p>
+    <button class="primary" data-run="battery">Run full battery</button>
   </div>
 </section>
 
@@ -448,6 +503,14 @@
         <button id="btnClearRes">Clear</button>
       </div>
     </div>
+    <div class="row logoRow">
+      <label class="filebtn">Report logo… <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
+      <img id="logoPreview" class="logoPreview" alt="report logo" hidden>
+      <button id="logoClear" class="small" hidden>Remove logo</button>
+      <label>Report heading <input id="reportHeading" placeholder="e.g. clinic / lab name" style="width:16em"></label>
+      <span class="hint">Shown on the PDF report and printed page (stored in this browser only).</span>
+    </div>
+    <div id="printHeader" class="printOnly"><img id="printLogo" alt="" hidden><span id="printHeading"></span></div>
     <div id="batterySummary"></div>
   </div>
   <div id="resultsList"><p class="muted center">No tests run yet.</p></div>

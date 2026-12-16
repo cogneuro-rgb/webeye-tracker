@@ -123,7 +123,7 @@ export class Tracker {
           open: (openR + openL) / 2, openR, openL, mrdR: blink ? NaN : mrdR + n(0.01), mrdL: blink ? NaN : mrdL + n(0.01),
           bR: blink ? 0.9 : 0.05, bL: blink ? 0.9 : 0.05,
           pR: blink ? NaN : st.pupil + n(0.01), pL: blink ? NaN : st.pupil + n(0.01),
-          yaw: 0, pitch: 0, roll: 0, hx: 0, hy: 0.5, distCm: null, fx: 0.5, fy: 0.5,
+          yaw: 0, pitch: 0, roll: 0, tilt: (this.simTilt || 0) + n(0.5), hx: 0, hy: 0.5, distCm: null, fx: 0.5, fy: 0.5,
         };
         this.updateFps(now);
         this.emit(s);
@@ -271,12 +271,15 @@ export function computeSample(res, W, H, tSec, mirrored = false) {
   const faceW = Math.hypot((cL.x - cR.x) * W, (cL.y - cR.y) * H) || 1;
   const hx = sgn * ((cR.x + cL.x) / 2 - nose.x) * W / faceW;
   const eyeY = (lm[33].y + lm[263].y) / 2;
+  // head tilt (roll) from the outer eye corners: + = head tilted toward the subject's RIGHT shoulder (right ear down)
+  const cnR = mirrored ? lm[263] : lm[33], cnL = mirrored ? lm[33] : lm[263];
+  const tilt = Math.atan2((cnR.y - cnL.y) * H, Math.abs(cnL.x - cnR.x) * W) * 180 / Math.PI;
   const hy = (nose.y - eyeY) / ((chin.y - eyeY) || 1);
   return {
     t: tSec, face: true, valid: !blink, blink,
     H: (HR + HL) / 2, V: (VR + VL) / 2, HR, HL, VR, VL,
     open, openR: r.open, openL: l.open, mrdR: r.mrd, mrdL: l.mrd, bR: blinkR, bL: blinkL,
-    yaw, pitch, roll, hx, hy, distCm, fx: nose.x, fy: nose.y,
+    yaw, pitch, roll, tilt, hx, hy, distCm, fx: nose.x, fy: nose.y,
     _lm: lm,
   };
 }

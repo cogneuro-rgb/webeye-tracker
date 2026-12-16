@@ -2,6 +2,8 @@
 // antisaccades, blink rate, object tracking among distractors and the red-cyan diplopia chart.
 import { approxDeg, median as med0 } from './gaze.js';
 import { indexRange, detectSaccades, nystagmusAxis } from './analysis.js';
+import { classifyNystagmus } from './nystagmus.js';
+import { analyseSVV, analyseOTR } from './analysis3.js';
 
 export const IRIS_MM = 11.7;
 const fin = Number.isFinite;
@@ -32,7 +34,7 @@ export const FIELD = {
 };
 const EYE = { R: 'right', L: 'left' };
 
-export const CLINICAL_TYPES = new Set(['gaze9', 'plr', 'ptosis', 'vor', 'convergence', 'antisaccade', 'blink', 'mot', 'diplopia']);
+export const CLINICAL_TYPES = new Set(['gaze9', 'plr', 'ptosis', 'vor', 'convergence', 'antisaccade', 'blink', 'mot', 'diplopia', 'svv', 'otr']);
 
 export function analyseClinical(res, D) {
   switch (res.type) {
@@ -45,6 +47,8 @@ export function analyseClinical(res, D) {
     case 'blink': return analyseBlink(res, D);
     case 'mot': return analyseMOT(res, D);
     case 'diplopia': return analyseDiplopia(res);
+    case 'svv': return analyseSVV(res);
+    case 'otr': return analyseOTR(res);
   }
   return { summary: [], notes: [], tables: [], plots: [] };
 }
@@ -98,7 +102,7 @@ function analyseGaze9(res, D) {
     const sg = res.segments[si];
     if (sg.kind !== 'gaze9') continue;
     const dur = sg.t1 - sg.t0;
-    const S = samplesIn(res, sg.t0 + Math.min(1.0, dur * 0.35), sg.t1);
+    const S = samplesIn(res, sg.t0 + (sg.meta.settle ?? Math.min(1.0, dur * 0.35)), sg.t1);
     const m = { pos: sg.meta.pos, si, n: S.length, tdeg: sg.meta.tdeg, HR: medKey(S, 'HR'), VR: medKey(S, 'VR'), HL: medKey(S, 'HL'), VL: medKey(S, 'VL'),
       opR: medKey(S, 'opR'), opL: medKey(S, 'opL'), mrdR: medKey(S, 'mrdR'), mrdL: medKey(S, 'mrdL') };
     // gaze-evoked nystagmus check in this position
@@ -107,6 +111,7 @@ function analyseGaze9(res, D) {
       if (i1 - i0 > 20) {
         const sacc = detectSaccades(D, i0, i1);
         m.nyH = nystagmusAxis(D, i0, i1, sacc, 'x'); m.nyV = nystagmusAxis(D, i0, i1, sacc, 'y');
+        m.i0 = i0; m.i1 = i1;
       }
     }
     by[m.pos] = m;
@@ -116,7 +121,7 @@ function analyseGaze9(res, D) {
   if (!C || C.n < 3) {
     summary.push({ level: 'warning', text: 'The primary (centre) position was not recorded well – excursions cannot be measured.' });
   }
-  const pts = [];
+  const pts = [], limited = [];
   const findings = {};   // eye|muscle -> {eye, muscle, plane, pos[], weak[], strong[]}
   const addFinding = (eye, muscle, plane, key, weak, strong) => {
     const f = (findings[eye + '|' + muscle] ||= { eye, muscle, plane, pos: [], weak: [], strong: [] });
@@ -128,7 +133,9 @@ function analyseGaze9(res, D) {
     const R = { x: deg('HR', m.HR - C.HR), y: deg('VR', m.VR - C.VR) };
     const L = { x: deg('HL', m.HL - C.HL), y: deg('VL', m.VL - C.VL) };
     const p = GAZE9[key];
-    const tx = m.tdeg?.x ?? 0, ty = m.tdeg?.y ?? 0, ecc = Math.hypot(tx, ty);
+    // camera-referenced mode has no target: maximal gaze is expected to reach ≥ ~20° (nominal, for the gaze-limitation check only)
+    const camRef = !m.tdeg;
+    const tx = m.tdeg?.x ?? (camRef ? p.sx * 20 : 0), ty = m.tdeg?.y ?? (camRef ? p.sy * 20 : 0), ecc = Math.hypot(tx, ty);
     // excursion of each eye along the horizontal and vertical components of the target direction
     const exH = p.sx ? { R: R.x * p.sx, L: L.x * p.sx } : null;
     const exV = p.sy ? { R: R.y * p.sy, L: L.y * p.sy } : null;
@@ -138,7 +145,7 @@ function analyseGaze9(res, D) {
       const comps = [[exH, rH, Math.abs(tx), 'horizontal'], [exV, rV, Math.abs(ty), 'vertical']];
       let both = true, any = false;
       for (const [ex, r, tgt] of comps) { if (!ex || tgt < 5) continue; any = true; if (Math.max(ex.R, ex.L) >= 0.35 * tgt) both = false; }
-      if (any && both) summary.push({ level: 'warning', text: `${p.name}: both eyes moved only ${f1(Math.hypot(R.x, R.y))}${U} / ${f1(Math.hypot(L.x, L.y))}${U} toward a ${f1(ecc)}° target – limited conjugate gaze (gaze palsy, poor effort or poor calibration).` });
+      if (any && both) limited.push(`${p.short.toLowerCase()} (${f1(Math.hypot(R.x, R.y))} / ${f1(Math.hypot(L.x, L.y))}${U}${camRef ? '' : ` of ${f1(ecc)}°`})`);
       else for (const [ex, r, , plane] of comps) {
         if (!ex || !fin(r)) continue;
         const hi = Math.max(ex.R, ex.L);
@@ -157,20 +164,23 @@ function analyseGaze9(res, D) {
     if (key === 'U' && fin(m.opR) && fin(m.opL) && Math.min(m.opR, m.opL) / Math.max(m.opR, m.opL) < 0.75)
       summary.push({ level: 'warning', text: `Up gaze: lid aperture ${m.opR < m.opL ? 'right' : 'left'} smaller (${f1(m.opR, 2)} vs ${f1(m.opL, 2)} eye-widths) – possible ptosis / lid lag.` });
     const pair = (ex) => (ex ? `${f1(ex.R)} / ${f1(ex.L)}` : '–');
-    rows.push([p.short, `${f1(tx)}, ${f1(ty)}`, `${f1(R.x)}, ${f1(R.y)}`, `${f1(L.x)}, ${f1(L.y)}`, pair(exH), pair(exV), f1(Math.min(fin(rH) ? rH : 9, fin(rV) ? rV : 9) === 9 ? NaN : Math.min(fin(rH) ? rH : 9, fin(rV) ? rV : 9), 2), f1(dVert), f1(dVerg), `${f1(m.opR, 2)} / ${f1(m.opL, 2)}`]);
-    pts.push({ key, tx, ty, R, L });
+    rows.push([p.short, camRef ? (key === 'C' ? 'camera' : 'maximal') : `${f1(tx)}, ${f1(ty)}`, `${f1(R.x)}, ${f1(R.y)}`, `${f1(L.x)}, ${f1(L.y)}`, pair(exH), pair(exV), f1(Math.min(fin(rH) ? rH : 9, fin(rV) ? rV : 9) === 9 ? NaN : Math.min(fin(rH) ? rH : 9, fin(rV) ? rV : 9), 2), f1(dVert), f1(dVerg), `${f1(m.opR, 2)} / ${f1(m.opL, 2)}`]);
+    pts.push({ key, tx: camRef ? null : tx, ty: camRef ? null : ty, R, L });
   }
+  if (limited.length) summary.push({ level: 'warning', text: `Limited movement of <b>both eyes</b> in ${limited.length === 8 ? 'all 8 directions' : `${limited.length} direction${limited.length > 1 ? 's' : ''}`}: ${limited.join(', ')} (right / left eye${by.C?.tdeg ? ', target' : ', from the camera position'}) – conjugate gaze limitation (gaze palsy), poor effort, or poor tracking / calibration.` });
   for (const f of Object.values(findings)) {
     summary.push({ level: 'critical', text: `<b>${EYE[f.eye][0].toUpperCase() + EYE[f.eye].slice(1)} eye</b>: reduced ${f.plane} movement in ${f.pos.join(', ')} gaze (${f.weak.map(v => f1(v)).join(' / ')}${U} vs ${f.strong.map(v => f1(v)).join(' / ')}${U} for the other eye) – underaction of the ${EYE[f.eye]} <b>${f.muscle}</b> (palsy or restriction) suspected.` });
   }
   if (!summary.some(v => v.level !== 'good') && C) summary.push({ level: 'good', text: 'Both eyes moved together into all recorded positions – no clear limitation detected at webcam resolution.' });
+  const cls = classifyNystagmus(D, Object.values(by).filter(m => m.i1 > m.i0).map(m => ({ pos: m.pos, name: GAZE9[m.pos].name, i0: m.i0, i1: m.i1, h: m.nyH, v: m.nyV })));
+  if (cls.summary) { summary.push(cls.summary); notes.push(...cls.notes); }
   if (!res.photos || !Object.keys(res.photos).length) notes.push('No eye photographs were captured (camera off or photos disabled).');
   notes.push('Eye positions are eye-in-head rotations relative to the primary position (positive x = subject\'s right, positive y = down). Webcam resolution (~1–2°) cannot detect small deviations; use cover tests / the diplopia chart for those.');
   if (!res.calibrated) notes.push('Uncalibrated: excursions use an anatomical approximation – calibrate first for better amplitudes.');
   const t0 = res.segments[0]?.t0 ?? 0, t1 = res.segments[res.segments.length - 1]?.t1 ?? 0;
   return {
     summary, notes,
-    tables: [{ title: 'Eye position in each gaze direction', cols: ['Position', `Target x,y °`, `Right eye x,y ${U}`, `Left eye x,y ${U}`, `Horiz. excursion R / L ${U}`, `Vert. excursion R / L ${U}`, 'Weaker/stronger ratio', `Δ vertical R−L ${U}`, `Δ vergence ${U}`, 'Lid aperture R / L'], rows }],
+    tables: [...(cls.present ? [{ title: 'Nystagmus classification', cols: ['Feature', 'Finding'], rows: cls.features }] : []), { title: 'Eye position in each gaze direction', cols: ['Position', `Target x,y °`, `Right eye x,y ${U}`, `Left eye x,y ${U}`, `Horiz. excursion R / L ${U}`, `Vert. excursion R / L ${U}`, 'Weaker/stronger ratio', `Δ vertical R−L ${U}`, `Δ vergence ${U}`, 'Lid aperture R / L'], rows }],
     figures: [
       ...(res.photos && Object.keys(res.photos).length ? [{ kind: 'gaze9', title: 'Nine positions of gaze – photographs (examiner\'s view)', file: 'gaze9_grid' }] : []),
       { kind: 'gaze9map', title: 'Eye positions (subject\'s view): + target, ● right eye, ■ left eye', pts, unit: U, file: 'gaze9_map' },
@@ -241,20 +251,40 @@ function analysePLR(res, D) {
   }
   const summary = [], notes = [];
   const R = eyes.R, L = eyes.L;
-  const anyValid = Math.max(R.valid, L.valid);
-  if (anyValid < 0.3) summary.push({ level: 'warning', text: `The pupil could be measured in only ${pct(anyValid)} of frames (low pupil/iris contrast – common with dark brown irises under visible light). Use brighter, frontal room light, move closer to the camera, and avoid glare on glasses.` });
+  // tracking quality flag (per eye)
+  const badEyes = ['R', 'L'].filter(e => eyes[e].valid < 0.5);
+  if (badEyes.length) {
+    const worst = Math.min(R.valid, L.valid);
+    summary.push({ level: worst < 0.25 ? 'critical' : 'warning', text: `<b>⚠ Pupil not tracked reliably</b> – measured in ${badEyes.map(e => `${pct(eyes[e].valid)} of frames for the ${EYE[e]} eye`).join(' and ')}. ${worst < 0.25 ? 'The results below are <b>not reliable</b>.' : 'Interpret with caution.'} Low pupil/iris contrast is common with dark-brown irises under visible light: light the face from the front, sit closer (30–40 cm), avoid glare on glasses, or use an infrared camera.` });
+  }
+  // sustained dark and light phases (pupil size in dark vs light → anisocoria pattern)
+  const phase = (ph) => res.segments.find(s => s.meta?.phase === ph);
+  const lvl = (e, sg, lastS) => { if (!sg) return NaN; const a = Math.max(sg.t0, sg.t1 - lastS); return median(eyes[e].P.filter(p => p.t >= a && p.t <= sg.t1).map(p => p.v)); };
+  const adapt = phase('adapt'), light = phase('light'), dark2 = phase('dark2');
+  const sizes = {};
+  for (const e of ['R', 'L']) {
+    const dk = [lvl(e, adapt, 3), lvl(e, dark2, 3)].filter(fin);
+    sizes[e] = { dark: dk.length ? mean(dk) : eyes[e].base, light: fin(lvl(e, light, 3)) ? lvl(e, light, 3) : eyes[e].min };
+  }
   for (const e of ['R', 'L']) {
     const x = eyes[e];
     if (!x.n) { summary.push({ level: 'warning', text: `${EYE[e][0].toUpperCase() + EYE[e].slice(1)} pupil: no usable flash trials.` }); continue; }
     const txt = `${EYE[e][0].toUpperCase() + EYE[e].slice(1)} pupil: ${f1(x.base)} mm → ${f1(x.min)} mm, constriction <b>${pct(x.rel)}</b> (latency ${f1(x.lat * 1000, 0)} ms, max velocity ${f1(x.vmax)} mm/s, 75% re-dilation ${f1(x.t75)} s; ${x.n} flash${x.n > 1 ? 'es' : ''}).`;
     summary.push({ level: x.rel < 0.05 ? 'critical' : x.rel < 0.1 ? 'warning' : 'good', text: txt + (x.rel < 0.05 ? ' No measurable light reaction.' : x.rel < 0.1 ? ' Weak reaction.' : '') });
   }
+  const dDark = sizes.R.dark - sizes.L.dark, dLight = sizes.R.light - sizes.L.light;
+  if (fin(dDark) && fin(dLight)) {
+    const ad = Math.abs(dDark), al = Math.abs(dLight);
+    const bigger = (d) => (d > 0 ? 'right' : 'left');
+    if (Math.max(ad, al) >= 1 || (Math.max(ad, al) >= 0.5 && Math.abs(ad - al) >= 0.5)) {
+      let txt = `<b>Pupil asymmetry (anisocoria)</b>: ${f1(ad)} mm in the dark (${bigger(dDark)} larger), ${f1(al)} mm in the light (${bigger(dLight)} larger). `;
+      if (ad - al >= 0.4) txt += `Greater in the <b>dark</b> → the <b>smaller (${dDark > 0 ? 'left' : 'right'}) pupil dilates poorly</b> – sympathetic pattern (e.g. Horner syndrome: look for ptosis on the same side).`;
+      else if (al - ad >= 0.4) txt += `Greater in the <b>light</b> → the <b>larger (${dLight > 0 ? 'right' : 'left'}) pupil constricts poorly</b> – parasympathetic pattern (III nerve palsy, tonic/Adie pupil, pharmacological).`;
+      else txt += 'Similar in dark and light → most likely physiological (simple) anisocoria, if ≤ 1 mm and both pupils react normally.';
+      summary.push({ level: Math.max(ad, al) >= 1 ? 'warning' : 'info', text: txt });
+    } else notes.push(`Pupils equal within ${Math.max(ad, al) < 0.5 ? '0.5' : '1'} mm in dark (${f1(sizes.R.dark)} / ${f1(sizes.L.dark)} mm) and light (${f1(sizes.R.light)} / ${f1(sizes.L.light)} mm).`);
+  }
   if (R.n && L.n) {
-    const dDark = R.base - L.base, dLight = R.min - L.min;
-    if (Math.abs(dDark) >= 1 || Math.abs(dLight) >= 1) {
-      const moreDark = Math.abs(dDark) > Math.abs(dLight);
-      summary.push({ level: 'warning', text: `Anisocoria: ${f1(Math.abs(dDark))} mm in the dark, ${f1(Math.abs(dLight))} mm in the light (${dDark > 0 ? 'right' : 'left'} pupil larger). ${moreDark ? 'Greater in the dark → the <b>smaller</b> pupil may dilate poorly (sympathetic, e.g. Horner syndrome).' : 'Greater in the light → the <b>larger</b> pupil may constrict poorly (parasympathetic: III nerve, Adie pupil, drops).'}` });
-    } else notes.push(`Pupils equal within 1 mm (dark ${f1(R.base)} / ${f1(L.base)} mm, light ${f1(R.min)} / ${f1(L.min)} mm).`);
     if (fin(R.rel) && fin(L.rel) && Math.abs(R.rel - L.rel) / Math.max(R.rel, L.rel, 0.01) > 0.35)
       summary.push({ level: 'warning', text: `Asymmetric constriction (right ${pct(R.rel)} vs left ${pct(L.rel)}). With both eyes lit together this points to an efferent (III nerve / iris) problem on the weaker side rather than an optic-nerve defect.` });
   }
@@ -262,9 +292,12 @@ function analysePLR(res, D) {
   notes.push('Typical healthy response to a bright flash: 20–40% constriction, latency ~200–300 ms. Screen flashes are weaker than a clinical light source; webcam timing adds ±1 frame. Sizes assume an 11.7 mm iris.');
   const t0 = res.segments[0]?.t0 ?? 0, t1 = res.segments[res.segments.length - 1]?.t1 ?? 0;
   const flashShades = flashes.map(f => ({ a: f.t, b: f.t + f.dur, color: '--warning', label: '' }));
+  if (light) flashShades.push({ a: light.t0, b: light.t1, color: '--warning', label: 'steady light' });
   return {
     summary, notes,
-    tables: [{ title: 'Light reflex (medians over flashes)', cols: ['Eye', 'Baseline (dark) mm', 'Minimum mm', 'Constriction', 'Latency ms', 'Max constriction velocity mm/s', '75% re-dilation s', 'Flashes used', 'Frames measured'],
+    tables: [{ title: 'Pupil size in dark and light (≈ mm)', cols: ['Eye', 'Dark', 'Light', 'Dark − light'],
+      rows: [...['R', 'L'].map(e => [EYE[e], f1(sizes[e].dark), f1(sizes[e].light), f1(sizes[e].dark - sizes[e].light)]), ['Difference R − L', sgnTxt(dDark), sgnTxt(dLight), '']] },
+    { title: 'Light reflex (medians over flashes)', cols: ['Eye', 'Baseline (dark) mm', 'Minimum mm', 'Constriction', 'Latency ms', 'Max constriction velocity mm/s', '75% re-dilation s', 'Flashes used', 'Frames measured'],
       rows: ['R', 'L'].map(e => { const x = eyes[e]; return [EYE[e], f1(x.base), f1(x.min), pct(x.rel), f1(x.lat * 1000, 0), f1(x.vmax), f1(x.t75), `${x.n}/${flashes.length}`, pct(x.valid)]; }) },
     { title: 'Individual flashes', cols: ['Flash', 'R baseline mm', 'R constriction', 'R latency ms', 'L baseline mm', 'L constriction', 'L latency ms'],
       rows: flashes.map((f, i) => { const r = R.trials[i] || {}, l = L.trials[i] || {}; return [f.trial, f1(r.base), pct(r.rel), f1(r.lat * 1000, 0), f1(l.base), pct(l.rel), f1(l.lat * 1000, 0)]; }) }],
@@ -276,6 +309,7 @@ function analysePLR(res, D) {
         lines: [{ label: 'Right pupil', color: '--series-3', t: avg.R.t, y: avg.R.y }, { label: 'Left pupil', color: '--series-4', t: avg.L.t, y: avg.L.y }] },
     ],
     plots: [],
+    plr: { relR: R.rel, relL: L.rel, validR: R.valid, validL: L.valid, darkR: sizes.R.dark, darkL: sizes.L.dark, lightR: sizes.R.light, lightL: sizes.L.light },
     legend: 'Latency = time from flash onset to 10% of the constriction; velocity = steepest constriction; re-dilation = time from the minimum to 75% recovery.',
   };
 }
@@ -485,19 +519,20 @@ function analyseConvergence(res, D) {
     const on = verg > 2 ? tr.find(p => p.v >= 0.5 * verg) : null;
     const steady = tr.filter(p => p.t >= 1.2);
     const sus = verg > 2 && steady.length ? steady.filter(p => p.v >= 0.5 * verg).length / steady.length : NaN;
-    let pup = NaN;
+    let pup = NaN, pupR = NaN, pupL = NaN;
     if (hasPupil) {
-      const pf = median(F.map(s => mean([s.pR, s.pL]))), pn = median(N.map(s => mean([s.pR, s.pL])));
-      pup = pn / pf - 1;
+      const ch = (k) => median(N.map(s => s[k])) / median(F.map(s => s[k])) - 1;
+      pupR = ch('pR'); pupL = ch('pL');
+      pup = mean([pupR, pupL]);
     }
-    cyc.push({ adR, adL, verg, vShift, lat: on ? on.t : NaN, sus, pup });
+    cyc.push({ adR, adL, verg, vShift, lat: on ? on.t : NaN, sus, pup, pupR, pupL });
     rows.push([sg.meta.cycle, f1(adR), f1(adL), f1(verg), f1(vShift), on ? f1(on.t * 1000, 0) : '–', pct(sus), pct(pup)]);
   }
   const mv = median(cyc.map(c => c.verg)), mR = median(cyc.map(c => c.adR)), mL = median(cyc.map(c => c.adL));
   const U = D.unit;
   if (!cyc.length) summary.push({ level: 'warning', text: 'No complete near/far cycle could be analysed (eyes not tracked).' });
   else {
-    if (!(mv >= 8)) summary.push({ level: 'warning', text: `Reduced convergence: total vergence ${f1(mv)}${U} (right eye adducted ${f1(mR)}${U}, left ${f1(mL)}${U}). Convergence insufficiency is likely if the near point is also remote – note that very near targets (the nose tip) are hard for many healthy people.` });
+    if (!(mv >= 8)) summary.push({ level: 'warning', text: `Reduced convergence: total vergence ${f1(mv)}${U} (right eye adducted ${f1(mR)}${U}, left ${f1(mL)}${U}). Convergence insufficiency is likely if the near point is also remote${(res.opts?.near || 'nose') === 'nose' ? ' – note that the nose tip is a very near target that many healthy people find hard' : ''}.` });
     else summary.push({ level: 'good', text: `Convergence present: total ${f1(mv)}${U} (right eye adducted ${f1(mR)}${U}, left ${f1(mL)}${U}; median latency ${f1(median(cyc.map(c => c.lat)) * 1000, 0)} ms).` });
     const hi = Math.max(mR, mL), lo = Math.min(mR, mL);
     if (hi > 4 && lo / hi < 0.5) {
@@ -506,9 +541,37 @@ function analyseConvergence(res, D) {
     }
     const ms = median(cyc.map(c => c.sus));
     if (fin(ms) && ms < 0.6) summary.push({ level: 'warning', text: `Convergence was not maintained (held for only ${pct(ms)} of the near phase) – the eyes drift apart (convergence fatigue / break).` });
-    const mp = median(cyc.map(c => c.pup));
-    if (fin(mp)) notes.push(mp < -0.08 ? `Near pupillary response present (pupils ${pct(-mp)} smaller at near).` : `No clear near pupil constriction (${pct(mp)}); pupil measurement may be unreliable.`);
   }
+  // near triad: convergence + accommodation + miosis
+  const near = res.opts?.near || 'nose';
+  const okFrac = (k) => { const f = res.samples.filter(okS); return f.length ? f.filter(s => fin(s[k])).length / f.length : 0; };
+  const pv = { R: okFrac('pR'), L: okFrac('pL') };
+  const mp = median(cyc.map(c => c.pup)), mpR = median(cyc.map(c => c.pupR)), mpL = median(cyc.map(c => c.pupL));
+  const pupilOK = Math.min(pv.R, pv.L) >= 0.4 && fin(mp);
+  if (hasPupil && !pupilOK) summary.push({ level: 'warning', text: `⚠ <b>Pupil not tracked reliably</b> (measured in ${pct(pv.R)} / ${pct(pv.L)} of frames, right / left) – the near pupil response cannot be judged. Light the face from the front and sit closer.` });
+  const miosis = pupilOK && mp < -0.08;
+  if (pupilOK) summary.push({ level: miosis ? 'good' : 'warning', text: miosis ? `Near pupil constriction (miosis) present: right ${pct(-mpR)}, left ${pct(-mpL)} smaller at near.` : `No clear near pupil constriction (${pct(mp)}).${near === 'nose' ? ' The nose tip is a weak accommodative target – repeat with small print at 20–25 cm.' : ''}` });
+  const acc = res.accommodation;
+  if (near === 'card') {
+    if (acc === 'Y') summary.push({ level: 'good', text: 'Accommodation: the small print was seen <b>sharp</b> at 20–25 cm.' });
+    else if (acc === 'B') summary.push({ level: 'warning', text: 'Accommodation: the print was <b>blurred</b> at 20–25 cm – reduced accommodation (presbyopia after ~45 years, uncorrected refractive error, or accommodative paresis e.g. tonic pupil, III nerve, drugs).' });
+    else if (acc === 'N') summary.push({ level: 'warning', text: 'Accommodation: the print could not be read at 20–25 cm (accommodation insufficient, poor vision, or the target was too small).' });
+    const conv = fin(mv) && mv >= 8;
+    const parts = [`convergence ${conv ? '✓' : fin(mv) ? '✗' : '?'}`, `accommodation ${acc === 'Y' ? '✓' : acc ? '✗' : '?'}`, `miosis ${pupilOK ? (miosis ? '✓' : '✗') : '?'}`];
+    (conv && acc === 'Y' && miosis ? notes : summary).push(conv && acc === 'Y' && miosis ? `Near triad complete: ${parts.join(', ')}.`
+      : { level: 'warning', text: `Near (accommodation) reflex: ${parts.join(', ')} – ${conv || acc === 'Y' || miosis ? 'incomplete near triad' : 'near response not demonstrated'}.` });
+  }
+  // light–near dissociation, using this subject's latest light-reflex result
+  const LR = res.lightReflex;
+  if (LR && pupilOK) {
+    const light = mean([LR.relR, LR.relL]);
+    if (fin(light)) {
+      const nearC = -mp;
+      if (light < 0.1 && nearC >= Math.max(0.08, light + 0.05))
+        summary.push({ level: 'critical', text: `<b>Light–near dissociation</b>: pupils constrict ${pct(nearC)} to near but only ${pct(light)} to light (light-reflex test of ${new Date(LR.created).toLocaleDateString()}). Causes: Argyll Robertson pupils (neurosyphilis), tonic (Adie) pupil, dorsal midbrain (Parinaud) syndrome, diabetes, or a severe afferent (optic nerve / retina) defect.` });
+      else notes.push(`Light reflex (earlier test): ${pct(light)} constriction; near: ${pct(nearC)} – no light–near dissociation.`);
+    }
+  } else if (near === 'card' && !LR) notes.push('Run the pupillary light-reflex test for the same subject to compare light and near responses (light–near dissociation).');
   notes.push('Vergence = right-eye adduction + left-eye adduction (eye-in-head, relative to the far dot). Looking at the nose tip also moves the eyes down (vertical shift column).');
   if (!res.calibrated) notes.push('Uncalibrated: angles use an anatomical approximation.');
   const tr = res.samples.filter(okS);
@@ -517,7 +580,7 @@ function analyseConvergence(res, D) {
   const zR = medKey(f0, 'HR'), zL = medKey(f0, 'HL');
   return {
     summary, notes,
-    tables: [{ title: 'Near / far cycles', cols: ['Cycle', `R adduction ${U}`, `L adduction ${U}`, `Vergence ${U}`, `Vertical shift ${U}`, 'Latency to 50% ms', 'Sustained', 'Pupil change'], rows }],
+    tables: [{ title: 'Near / far cycles', cols: ['Cycle', `R adduction ${U}`, `L adduction ${U}`, `Vergence ${U}`, `Vertical shift ${U}`, 'Latency to 50% ms', 'Sustained', 'Pupil change (R/L mean)'], rows }],
     figures: [{ kind: 'series', title: 'Eye-in-head horizontal position (°, + = subject\'s right) – near phases shaded', file: 'convergence', t0, t1, yLabel: '°', shades,
       lines: [{ label: 'Right eye', color: '--series-3', t: tr.map(s => s.t), y: tr.map(s => deg('HR', s.HR - zR)) },
               { label: 'Left eye', color: '--series-4', t: tr.map(s => s.t), y: tr.map(s => deg('HL', s.HL - zL)) },

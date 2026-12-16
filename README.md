@@ -15,8 +15,8 @@ Nothing is uploaded: video is processed in the browser, and results are stored l
 |---|---|
 | **1 · Camera & setup** | Choose camera (webcam, phone front/rear, virtual phone-webcam apps, or *mouse simulation* to try it without a camera). Live iris overlay, frame rate, blink detection, head pose and camera-estimated viewing distance. Optional screen geometry: match a bank card (85.6 mm) to get true px/mm, and set the viewing distance, so everything is reported in degrees. |
 | **2 · Calibrate** | 5 / 9 / 13-point full-screen gaze calibration (quadratic ridge regression of iris position → screen), automatic 5-point validation with accuracy and precision in degrees, and a live gaze-check screen. Optional: without calibration an anatomical approximation is used. |
-| **3 · Eye-movement tests** | **Fixation / gaze holding** at centre, left, right, up, down, return to centre (rebound) and blank screen (fixation removed). **Smooth pursuit** (sinusoidal, configurable Hz/amplitude, horizontal and vertical). **Saccades** (random-amplitude steps, optional gap paradigm). **OKN** (moving stripes, left/right and optionally up/down). **Full battery**, and **video analysis** of an uploaded face recording (e.g. phone video). Optional eye-video recording during tests and drift correction before each test. |
-| **3 · Clinical examination modules** (same tab) | Nine-position gaze with a labelled photo grid, pupillary light reflex, fatigable ptosis, VOR, convergence, red-cyan diplopia chart, antisaccades, blink rate, multiple-object tracking, and a stand-alone nystagmus video recorder. See below. |
+| **3 · Eye-movement tests** | **Fixation / gaze holding** at centre, left, right, up, down, return to centre (rebound) and blank screen (fixation removed). **Smooth pursuit** (sinusoidal, configurable Hz/amplitude, horizontal and vertical). **Saccades** (random-amplitude steps, optional gap paradigm). **OKN** (moving stripes, left/right and optionally up/down). **video analysis** of an uploaded face recording (e.g. phone video). Optional eye-video recording during tests and drift correction before each test. |
+| **3 · Clinical examination modules** (same tab) | Nine-position gaze with a labelled photo grid, pupillary light reflex, fatigable ptosis, VOR, convergence and near reflex, red-cyan diplopia chart, head tilt / skew deviation / ocular tilt reaction, subjective visual vertical, antisaccades, blink rate, multiple-object tracking, a stand-alone nystagmus video recorder, and a configurable full battery. See below. |
 | **4 · Heatmap viewer** | Upload a picture or enter an image / web-page URL, view it full screen while gaze is recorded, then see the heatmap (all samples or fixation-weighted), numbered scan-path and fixation statistics. Save **picture + heatmap PNG**, heatmap layer PNG, gaze + fixation CSV, a **session JSON** (with the picture embedded, re-openable later) and an animated **replay video (WebM)** of the gaze building up the heatmap. For web pages, the tab can be screen-captured at the end so the heatmap can be saved over the page. |
 | **5 · Results & data** | Automatic interpretation for every test, metrics tables, interactive eye-position traces (both eyes + each eye, target, detected fast phases), figures (photo grid, Hess/Lancaster chart, pupil and lid traces) with *Save PNG*, CSV/JSON export, eye-video download. **All metrics (CSV)** exports every result in one long-format table; **PDF summary report** builds a multi-page PDF (cover summary + one page per test with verdicts, tables, figures and traces). |
 
@@ -36,16 +36,30 @@ Nothing is uploaded: video is processed in the browser, and results are stored l
 
 | Module | Procedure | Output |
 |---|---|---|
-| **9 positions of gaze** | Target at centre and the 8 cardinal/oblique positions (eccentricity and hold time adjustable). | **Labelled PNG photo grid** of the eyes in the 9 positions (examiner's view, yoke muscles per position), excursion map, horizontal/vertical excursion per eye and position, likely under-acting muscle(s), incomitance, lid aperture, gaze-evoked nystagmus per position. |
-| **Pupillary light reflex** | Dark adaptation (dark screen), then repeated full-screen **white flashes**. Photosensitivity warning shown first. | Baseline/minimum pupil (≈ mm), constriction %, latency, max constriction velocity, 75 % recovery time, anisocoria in dark vs light, averaged response figure. |
+| **9 positions of gaze** | Either follow a target at the centre and 8 positions, or (*camera method*) look into the camera and then as far as possible in each direction on an arrow, text and spoken cue. | **Labelled PNG photo grid** of the eyes in the 9 positions (examiner's view, yoke muscles per position), excursion map, horizontal/vertical excursion per eye and position, likely under-acting muscle(s), incomitance, lid aperture, nystagmus per position. |
+| **Pupillary light reflex** | Live *pupil check* (shows whether each pupil can be tracked), dark adaptation, repeated full-screen **white flashes**, then steady light and dark again. A warning appears on screen if a pupil is lost. Photosensitivity warning shown first. | Pupil size in **dark and light** with the anisocoria pattern (larger in dark → sympathetic / Horner; larger in light → parasympathetic / III nerve, Adie), constriction %, latency, max constriction velocity, 75 % recovery time, averaged response. Flags results as unreliable when the pupil was not tracked. |
 | **Fatigable ptosis** | Sustained up-gaze (adjustable, default 60 s) between baseline and recovery phases. | MRD1-like lid height (≈ mm) per eye over time, **ptosis onset time** (drop ≥ 1.5 mm sustained, or ≥ 1 mm for 2 s), slope, Cogan lid-twitch on return to primary gaze, drift of gaze, blinks. |
 | **VOR** | Fixate a target while turning the head side-to-side (or nodding) to a metronome; voice/beep cues. | Slow-phase VOR gain (eye vs head velocity) per direction, asymmetry, catch-up saccade rate. |
-| **Convergence** | Alternate between a far dot and the tip of the nose (voice cues). | Convergence amplitude per eye, asymmetry, how long convergence is held, near pupil response. |
-| **Diplopia chart (red-cyan)** | Red-cyan glasses; the subject places a line seen by one eye over a line seen by the other in 9 positions (mouse/touch/keys, with tilt), then with glasses swapped. | Hess/Lancaster-style chart for each eye, deviation in degrees and prism dioptres, torsion, under-/over-acting muscles, chart-point CSV. |
+| **Convergence & near reflex** | Alternate between a far dot and a near target: nose tip, finger, or **small print at 20–25 cm** (accommodative target; the subject then says whether it was sharp). | Convergence amplitude per eye, asymmetry, how long convergence is held, near pupil constriction; with small print the **near triad** (convergence, accommodation, miosis) and **light–near dissociation** (compared with the subject's light-reflex result). |
+| **Diplopia chart (red-cyan)** | Red-cyan glasses with the **red lens over the left eye**; the subject places a line seen by one eye over a line seen by the other in 9 positions (mouse/touch/keys, with tilt), for each eye. | Hess/Lancaster-style chart for each eye, deviation in degrees and prism dioptres, torsion, under-/over-acting muscles, chart-point CSV. |
+| **Head tilt, skew deviation & ocular tilt reaction** | (1) Natural head posture measured by the webcam; (2) subjective visual vertical; (3) with red-cyan glasses (red over the left eye) a red and a cyan half-line are lined up straight ahead, in right and left gaze and with the head tilted to each shoulder. | Head tilt, SVV, vertical deviation (skew / hypertropia) and cyclodeviation in each condition, **Parks–Bielschowsky three-step test**, skew deviation vs superior-oblique palsy, and the **ocular tilt reaction** (side and lesion localisation). |
+| **Subjective visual vertical** | A single line in a dark room is turned until it looks vertical, from random starting tilts; optionally each eye alone. | Mean SVV tilt (normal ±2.5°) and SD, per eye, head tilt during the settings, interpretation. |
 | **Antisaccades** | Look to the *opposite* side of a flashed cue (optional gap and practice trials). | Error rate (age-adjusted threshold), correct antisaccade latency, error correction rate. |
 | **Blink rate** | Rest (look at the screen) and/or talking condition. | Blinks per minute vs norms, inter-blink interval, prolonged blinks/closures, incomplete closure per eye. |
 | **Multiple-object tracking** | Several identical creatures move around; follow the one highlighted at the start, then click it. | Time gaze stayed on the target, distractor capture, answer accuracy per trial. |
 | **Nystagmus video** | Record a zoomed, de-rotated video of both eyes with a live eye-position trace strip. | WebM/MP4 download, plus a result with nystagmus analysis. Any test can also record the zoomed eye video (*Eye video* setting). |
+
+**Nystagmus classification.** Whenever nystagmus is found (fixation tests, videos, the 9-position test), it is classified by
+waveform (jerk / pendular, linear / decreasing / increasing slow-phase velocity), plane and direction, gaze dependence
+(Alexander's law and degree, direction-changing), the effect of removing fixation, conjugacy between the eyes and changes
+over time. The most likely type is reported with its usual causes: peripheral vestibular, gaze-evoked, downbeat / upbeat,
+pendular, infantile, dissociated (INO), see-saw, periodic alternating, or possible physiological end-point nystagmus.
+
+**Full battery.** The *Full battery* section at the end of the tests page runs any ticked combination of the eye-movement
+and clinical tests one after another.
+
+**Report logo.** On *Results & data*, *Report logo…* adds a logo (and *Report heading* a clinic / lab name) to the PDF
+report and the printed page. Both are stored only in this browser.
 
 Notes and limits for these modules:
 
@@ -53,6 +67,10 @@ Notes and limits for these modules:
   so measurements may be missing (the result says how many frames were measurable). An infrared camera works best. RAPD
   (swinging flashlight) cannot be tested from a screen.
 * Lid and pupil values in mm assume an 11.7 mm iris diameter; treat them as approximate and compare within a subject.
+* SVV and the tilt / skew test need a dark room (screen edges are a visual cue). The red-cyan alignment measures where one
+  eye points relative to the other (Lancaster principle) and needs normal retinal correspondence; the upright–supine test,
+  fundus torsion and the head-impulse test still need to be done clinically.
+* Nystagmus classification uses only horizontal and vertical eye traces: torsion and nystagmus smaller than ~1° are missed.
 * The VOR test is a visually-enhanced VOR (the target stays visible), so a poor VOR is partly compensated by pursuit;
   head-impulse testing is not possible with a webcam.
 * *Mouse simulation* mode lets you try every module, but its numbers (and warnings) don't mean anything clinically.
@@ -96,11 +114,14 @@ js/gaze.js        screen geometry, calibration regression, One-Euro filter
 js/stage.js       full-screen stimulus stage
 js/tests.js       stimulus definitions, recording runner, video analysis
 js/clinical.js    clinical modules (9-gaze, PLR, ptosis, VOR, convergence, diplopia, antisaccade, blink, MOT)
+js/tilt.js        subjective visual vertical and head tilt / skew / ocular tilt reaction
 js/pupil.js       pupil size from the camera image
 js/eyecrop.js     eye crops for the photo grid, zoomed eye-video recorder
 js/audio.js       beeps and spoken cues
 js/analysis.js    saccade / nystagmus / pursuit / OKN analysis
 js/analysis2.js   analysis of the clinical modules
+js/analysis3.js   analysis of the SVV and tilt / skew modules
+js/nystagmus.js   nystagmus classification
 js/charts.js      figures (photo grid, gaze map, Hess chart, series)
 js/report.js      metrics CSV and PDF report
 js/plots.js       trace plots

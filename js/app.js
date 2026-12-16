@@ -7,6 +7,7 @@ import { analyse, prepare } from './analysis.js';
 import { makePlot, drawCalPlot } from './plots.js';
 import { renderHeatmap, recordReplay, detectFixations, baseSize, radiusPx } from './heatmap.js';
 import * as db from './store.js';
+import { runSVV, runOTR } from './tilt.js';
 import { buildGaze9, buildPLR, buildPtosis, buildVOR, buildConvergence, buildAntisaccade, buildBlink, buildMOT, runDiplopia } from './clinical.js';
 import { renderFigure, LIGHT } from './charts.js';
 import { metricsCSV, exportPDF } from './report.js';
@@ -378,11 +379,23 @@ function buildDef(kind, W, H) {
   if (kind === 'saccade') return buildSaccade(geom, W, H, { n: Number($('sacN').value) || 24, amps: numList($('sacAmp').value).length ? numList($('sacAmp').value) : [10], axis: $('sacAxis').value, gap: $('sacGap').checked });
   if (kind === 'okn') return buildOKN(geom, W, H, { speed: Number($('oknSpeed').value) || 20, period: Number($('oknPeriod').value) || 6, dur: Number($('oknDur').value) || 15, vert: $('oknVert').checked });
   const n = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) && v > 0 ? v : d; };
-  if (kind === 'gaze9') return buildGaze9(geom, W, H, { dur: n('g9Dur', 3), ecc: n('g9Ecc', 20), photos: $('g9Photo').checked });
-  if (kind === 'plr') return buildPLR(geom, W, H, { n: Math.round(n('plrN', 4)), flash: n('plrFlash', 1), interval: n('plrInt', 6), adapt: n('plrAdapt', 10) });
+  if (kind === 'gaze9') { const cam = $('g9Mode').value === 'camera'; return buildGaze9(geom, W, H, { mode: cam ? 'camera' : 'target', dur: Math.max(cam ? 3.5 : 2, n('g9Dur', 3)), ecc: n('g9Ecc', 20), photos: $('g9Photo').checked, voice: $('g9Voice').checked }); }
+  if (kind === 'plr') return buildPLR(geom, W, H, { n: Math.round(n('plrN', 4)), flash: n('plrFlash', 1), interval: n('plrInt', 6), adapt: n('plrAdapt', 10),
+    light: Number($('plrLight').value) || 0, bg: $('plrBg').value, check: $('plrCheck').checked && tracker.mode === 'camera' });
   if (kind === 'ptosis') return buildPtosis(geom, W, H, { dur: n('ptDur', 60), up: n('ptUp', 25), base: 8, ret: 8 });
   if (kind === 'vor') return buildVOR(geom, W, H, { axis: $('vorAxis').value, freq: n('vorFreq', 1), dur: n('vorDur', 20), sound: $('vorSound').checked, voice: $('vorVoice').checked });
-  if (kind === 'convergence') return buildConvergence(geom, W, H, { cycles: Math.round(n('cvCycles', 3)), dur: n('cvDur', 4), near: $('cvNear').value, voice: $('cvVoice').checked });
+  if (kind === 'convergence') {
+    const def = buildConvergence(geom, W, H, { cycles: Math.round(n('cvCycles', 3)), dur: n('cvDur', 4), near: $('cvNear').value, voice: $('cvVoice').checked });
+    const f0 = def.finish;
+    // light reflex of the same subject (latest PLR result) for the light–near comparison
+    def.finish = (res) => {
+      f0?.(res);
+      const sid = res.subject?.id || '';
+      const p = results.find(r => r.type === 'plr' && (r.subject?.id || '') === sid && r.analysis?.plr);
+      if (p) res.lightReflex = { ...p.analysis.plr, id: p.id, created: p.created };
+    };
+    return def;
+  }
   if (kind === 'antisaccade') return buildAntisaccade(geom, W, H, { n: Math.round(n('asN', 20)), amp: n('asAmp', 10), gap: $('asGap').checked, practice: $('asPractice').checked ? 2 : 0 });
   if (kind === 'blink') return buildBlink(geom, W, H, { dur: n('blDur', 60), cond: $('blCond').value });
   if (kind === 'mot') return buildMOT(geom, W, H, { n: Math.round(n('motN', 6)), speed: n('motSpeed', 8), trials: Math.round(n('motTrials', 5)), dur: n('motDur', 8) });
@@ -410,7 +423,10 @@ async function runKinds(kinds) {
 }
 document.querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', () => {
   const k = b.dataset.run;
-  runKinds(k === 'battery' ? ['fixation', 'pursuit', 'saccade', 'okn'] : [k]);
+  if (k !== 'battery') return runKinds([k]);
+  const kinds = [...document.querySelectorAll('.batteryList input:checked')].map(i => i.value);
+  if (!kinds.length) return toast('Tick at least one test for the battery.');
+  runKinds(kinds);
 }));
 
 $('btnVid').addEventListener('click', async () => {
@@ -426,9 +442,23 @@ $('btnVid').addEventListener('click', async () => {
   finally { $('btnVid').disabled = false; }
 });
 
+async function runInteractive(fn, opts) {
+  readSettings();
+  const res = await fn(app, opts);
+  if (!res) return;
+  await addResult(res);
+  showTab('results');
+  document.getElementById(`res-${res.id}`)?.scrollIntoView({ behavior: 'smooth' });
+}
+$('btnSVV').addEventListener('click', () => runInteractive(runSVV, { n: Math.max(2, Math.round(Number($('svvN').value) || 8)), eyes: $('svvEyes').value }));
+$('btnOTR').addEventListener('click', () => {
+  if (tracker.mode === 'off') toast('Camera is off – the head tilt will not be measured (start the camera in Camera & setup for the full test).', 6000);
+  runInteractive(runOTR, { posture: Number($('otrPosture').value) || 0, svvN: Math.round(Number($('otrSvv').value) || 0), align: $('otrAlign').checked, ecc: Number($('otrEcc').value) || 15 });
+});
+
 $('btnDiplopia').addEventListener('click', async () => {
   readSettings();
-  const res = await runDiplopia(app, { redEye: $('dpRed').value, ecc: Number($('dpEcc').value) || 15, lines: $('dpLines').checked });
+  const res = await runDiplopia(app, { redEye: 'L', ecc: Number($('dpEcc').value) || 15, lines: $('dpLines').checked });
   if (!res) return;
   await addResult(res);
   showTab('results');
@@ -500,7 +530,7 @@ function renderResults() {
       ${a.plots.length ? `<details class="plots" open><summary>Eye-position traces (${a.plots.length})</summary><div class="plotlist"></div></details>` : ''}
       <div class="row noprint">
         <button data-act="metrics">Metrics (CSV)</button>
-        ${res.noSamples ? '<button data-act="csv">Chart points (CSV)</button>' : '<button data-act="csv">Samples (CSV)</button>'}
+        ${res.trials ? '<button data-act="csv">Settings (CSV)</button>' : res.noSamples ? '<button data-act="csv">Chart points (CSV)</button>' : '<button data-act="csv">Samples (CSV)</button>'}
         <button data-act="json">Result (JSON)</button>
         ${res.eyeVideoBlob ? `<button data-act="vid">Eye video (${res.eyeVideoBlob.type.includes('mp4') ? 'MP4' : 'WebM'})</button>` : ''}
         <button data-act="del">Delete</button>
@@ -556,6 +586,11 @@ function stripRes(res) {
 }
 
 function toCSV(res) {
+  if (res.trials) {
+    const cols = [...new Set(res.trials.flatMap(t => Object.keys(t)))];
+    const q = (v) => (v == null ? '' : typeof v === 'number' ? (Number.isFinite(v) ? v : '') : `"${String(v).replace(/"/g, "'")}"`);
+    return [cols.join(','), ...res.trials.map(t => cols.map(c => q(t[c])).join(','))].join('\n');
+  }
   if (res.noSamples) {
     const f = (v) => (v == null || !Number.isFinite(v) ? '' : (+v).toFixed(3));
     return ['part,fixing_eye,chart_eye,position,target_x_deg,target_y_deg,cursor_x_deg,cursor_y_deg,dev_x_deg,dev_y_deg,line_tilt_deg,not_seen',
@@ -595,11 +630,42 @@ $('btnCsvAll').addEventListener('click', () => {
   if (!results.length) return toast('No results yet.');
   download(new Blob([metricsCSV(results)], { type: 'text/csv' }), `webeye_metrics_${subjTag()}_${stamp()}.csv`);
 });
+// report branding: logo (downscaled PNG data URL) and heading, kept in localStorage
+const BRAND = { logo: localStorage.getItem('webeye.logo') || '', heading: localStorage.getItem('webeye.heading') || '' };
+function showBrand() {
+  $('logoPreview').hidden = !BRAND.logo; $('logoClear').hidden = !BRAND.logo;
+  if (BRAND.logo) { $('logoPreview').src = BRAND.logo; $('printLogo').src = BRAND.logo; }
+  $('printLogo').hidden = !BRAND.logo;
+  $('printHeading').textContent = BRAND.heading;
+  $('reportHeading').value = BRAND.heading;
+}
+showBrand();
+$('logoFile').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    await new Promise((r, j) => { img.onload = r; img.onerror = () => j(new Error('not an image')); img.src = url; });
+    const k = Math.min(1, 600 / (img.naturalWidth || 600), 300 / (img.naturalHeight || 300));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round((img.naturalWidth || 600) * k)); c.height = Math.max(1, Math.round((img.naturalHeight || 300) * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    BRAND.logo = c.toDataURL('image/png');
+    try { localStorage.setItem('webeye.logo', BRAND.logo); } catch { toast('Logo too large to remember – it will be used until the page is reloaded.'); }
+    showBrand();
+    toast('Logo added to the report.');
+  } catch (err) { toast('Could not read that image: ' + esc(err.message)); }
+});
+$('logoClear').addEventListener('click', () => { BRAND.logo = ''; localStorage.removeItem('webeye.logo'); showBrand(); });
+$('reportHeading').addEventListener('input', (e) => { BRAND.heading = e.target.value.trim(); localStorage.setItem('webeye.heading', BRAND.heading); $('printHeading').textContent = BRAND.heading; });
+
 $('btnPdf').addEventListener('click', async () => {
   if (!results.length) return toast('No results yet.');
   const b = $('btnPdf'); b.disabled = true;
   try {
-    const blob = await exportPDF(results, app.subject(), (m) => { b.textContent = m; });
+    const blob = await exportPDF(results, app.subject(), (m) => { b.textContent = m; }, { logo: BRAND.logo, heading: BRAND.heading });
     download(blob, `webeye_report_${subjTag()}_${stamp()}.pdf`);
   } catch (e) { console.error(e); toast('PDF export failed: ' + esc(e.message) + ' – using the print dialog instead.'); $('btnPrint').click(); }
   finally { b.disabled = false; b.textContent = 'PDF summary report'; }

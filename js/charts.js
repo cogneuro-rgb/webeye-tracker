@@ -1,6 +1,7 @@
 // Figures for the clinical modules: 9-gaze photo grid, eye-position map, Hess/Lancaster diplopia chart, time series.
 // Every figure can be drawn with the page theme (on screen) or a fixed light palette (PNG / PDF export).
 import { GAZE9, diplopiaCharts } from './analysis2.js';
+import { drawSVV } from './analysis3.js';
 
 export const LIGHT = {
   '--surface-1': '#ffffff', '--surface-2': '#eceef1', '--border': '#d2d6dc', '--text-primary': '#191919', '--text-secondary': '#5c6168',
@@ -29,6 +30,7 @@ export async function renderFigure(canvas, res, fig, opts = {}) {
   if (fig.kind === 'gaze9') return drawGaze9(canvas, res, pal, dpr);
   if (fig.kind === 'gaze9map') return drawGaze9Map(canvas, fig, pal, dpr);
   if (fig.kind === 'hess') return drawHess(canvas, res, pal, dpr);
+  if (fig.kind === 'svv') { const g = setup(canvas, 520, 420, dpr); return drawSVV(g, fig, pal, 520, 420); }
 }
 
 // ---------------------------------------------------------------- time series
@@ -140,7 +142,7 @@ function drawGaze9Map(canvas, fig, pal, dpr) {
   g.fillStyle = pal['--surface-1']; g.fillRect(0, 0, w, h);
   const pts = fig.pts || [];
   let m = 5;
-  for (const p of pts) m = Math.max(m, Math.abs(p.tx), Math.abs(p.ty), Math.abs(p.R.x), Math.abs(p.R.y), Math.abs(p.L.x), Math.abs(p.L.y));
+  for (const p of pts) for (const v of [p.tx, p.ty, p.R.x, p.R.y, p.L.x, p.L.y]) if (fin(v)) m = Math.max(m, Math.abs(v));
   m = Math.ceil((m * 1.15) / 5) * 5;
   const cx = w / 2, cy = h / 2 + 8, s = Math.min((w - 60) / 2, (h - 60) / 2) / m;
   g.strokeStyle = pal['--border']; g.lineWidth = 1; g.fillStyle = pal['--text-secondary']; g.font = '11px system-ui'; g.textAlign = 'center'; g.textBaseline = 'top';
@@ -154,12 +156,15 @@ function drawGaze9Map(canvas, fig, pal, dpr) {
   g.textAlign = 'left'; g.fillText('subject\'s left', cx - m * s, 6); g.textAlign = 'right'; g.fillText('subject\'s right', cx + m * s, 6);
   g.textAlign = 'center'; g.fillText('up', cx, cy - m * s - 14);
   for (const p of pts) {
-    const tx = cx + p.tx * s, ty = cy + p.ty * s;
-    g.strokeStyle = pal['--text-primary']; g.lineWidth = 2;
-    g.beginPath(); g.moveTo(tx - 7, ty); g.lineTo(tx + 7, ty); g.moveTo(tx, ty - 7); g.lineTo(tx, ty + 7); g.stroke();
+    if (![p.R.x, p.R.y, p.L.x, p.L.y].every(fin)) continue;
     const rx = cx + p.R.x * s, ry = cy + p.R.y * s, lx = cx + p.L.x * s, ly = cy + p.L.y * s;
     g.strokeStyle = pal['--text-secondary']; g.lineWidth = 1; g.setLineDash([3, 3]);
-    g.beginPath(); g.moveTo(tx, ty); g.lineTo(rx, ry); g.moveTo(tx, ty); g.lineTo(lx, ly); g.stroke(); g.setLineDash([]);
+    if (fin(p.tx) && fin(p.ty)) {
+      const tx = cx + p.tx * s, ty = cy + p.ty * s;
+      g.beginPath(); g.moveTo(tx, ty); g.lineTo(rx, ry); g.moveTo(tx, ty); g.lineTo(lx, ly); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = pal['--text-primary']; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(tx - 7, ty); g.lineTo(tx + 7, ty); g.moveTo(tx, ty - 7); g.lineTo(tx, ty + 7); g.stroke();
+    } else { g.beginPath(); g.moveTo(rx, ry); g.lineTo(lx, ly); g.stroke(); g.setLineDash([]); }
     g.fillStyle = pal['--series-3']; g.beginPath(); g.arc(rx, ry, 5.5, 0, Math.PI * 2); g.fill();
     g.fillStyle = pal['--series-4']; g.fillRect(lx - 5, ly - 5, 10, 10);
   }

@@ -193,7 +193,7 @@ export async function runTest(app, def, { keepOpen = false, alreadyOpen = false 
     };
     if (s.face) {
       smp.op = r4(s.open); smp.opR = r4(s.openR); smp.opL = r4(s.openL); smp.mrdR = r4(s.mrdR); smp.mrdL = r4(s.mrdL);
-      smp.hx = r4(s.hx); smp.hy = r4(s.hy); smp.roll = r4(s.roll);
+      smp.hx = r4(s.hx); smp.hy = r4(s.hy); smp.roll = r4(s.roll); smp.tilt = r4(s.tilt);
       if (def.pupil) { smp.pR = r4(s.pR); smp.pL = r4(s.pL); }
     }
     if (cur.extra) Object.assign(smp, cur.extra(tRel, g, s));
