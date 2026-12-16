@@ -12,7 +12,7 @@ const EYE_L = { a: 362, b: 263, iris: 473, up: 386, lo: 374, ring: [474, 475, 47
 const EYE_R_CONTOUR = [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7];
 const EYE_L_CONTOUR = [362, 398, 384, 385, 386, 387, 388, 466, 263, 249, 390, 373, 374, 380, 381, 382];
 export const IRIS_MM = 11.7;      // average human iris diameter
-const CAM_HFOV_DEG = 60;   // typical webcam horizontal field of view (for distance estimate)
+export const CAM_HFOV_DEG = 60;   // typical webcam horizontal field of view (for distance estimate)
 
 export class Tracker {
   constructor(video, overlay) {

@@ -83,7 +83,7 @@ export function vmisText(v, where) {
 
 // Cover test: movement of the uncovered eye when the other eye is covered (eye-in-head, degrees; + x = subject's
 // right, + y = down). Right eye moves down when the left is covered → the right eye was higher (right hypertropia).
-function coverTest(res) {
+export function coverTest(res) {
   const E = res.eye; if (!E?.samples?.length) return null;
   const k = res.rawK;
   const deg = (key, d) => (fin(d) ? (k && k[key] ? k[key] * d : approxDeg(d)) : NaN);

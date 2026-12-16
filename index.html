@@ -267,7 +267,12 @@
 
     <div class="card test">
       <h3>Pupillary light reflex <span class="tag">white flash</span></h3>
-      <p>Dark screen, then full-screen white flashes and a period of steady light. Measures pupil size in <b>dark and light</b> (anisocoria pattern: sympathetic vs parasympathetic), constriction %, latency, constriction velocity and re-dilation. A live <b>pupil check</b> first shows whether the pupils can be tracked.</p>
+      <p>Dark screen, then full-screen white flashes and a period of steady light. Measures pupil size in <b>dark and light</b> and reports <b>anisocoria</b> whenever the pupils can be measured (size difference with its uncertainty; pattern: sympathetic / Horner vs parasympathetic, with the lid on the same side), constriction %, latency, constriction velocity and re-dilation. A live <b>pupil check</b> first shows whether the pupils can be tracked and their sizes.</p>
+      <div class="row">
+        <label>Mode
+          <select id="plrMode"><option value="full" selected>Light reflex + anisocoria</option><option value="aniso">Anisocoria only (dark / light, no flashes, ≈ 40 s)</option></select>
+        </label>
+      </div>
       <div class="row">
         <label>Flashes <input id="plrN" type="number" value="4" min="1" max="10" style="width:4em"></label>
         <label>Flash (s) <input id="plrFlash" type="number" value="1" min="0.2" max="3" step="0.1" style="width:4em"></label>
@@ -355,6 +360,20 @@
     </div>
 
     <div class="card test">
+      <h3>Lateropulsion <span class="tag">Wallenberg</span></h3>
+      <p>The subject fixates a dot, <b>closes the eyes</b> for a few seconds and <b>opens them</b> at a beep. With <b>ocular lateropulsion</b> the eyes drift to one side behind closed lids and are found off target on opening, followed by corrective saccades. Optionally <b>vertical saccades</b> (veering to one side) and horizontal saccades (overshoot toward one side). The webcam also measures sideways head / trunk lean with the eyes closed.</p>
+      <div class="row">
+        <label>Trials <input id="lpN" type="number" value="5" min="2" max="10" style="width:4em"></label>
+        <label>Eyes closed (s) <input id="lpClosed" type="number" value="6" min="3" max="15" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="lpSacc" checked> Saccades</label>
+        <label>Saccade size (°) <input id="lpAmp" type="number" value="10" min="5" max="15" style="width:4em"></label>
+        <label class="chk"><input type="checkbox" id="lpVoice" checked> Voice cues</label>
+      </div>
+      <p class="hint">Camera needed; calibrate first for accurate degrees. Sit upright without leaning on anything.</p>
+      <button class="primary" data-run="lateropulsion">Run lateropulsion test</button>
+    </div>
+
+    <div class="card test">
       <h3>Subjective visual vertical <span class="tag">SVV</span></h3>
       <p>A single line in the dark: the subject turns it until it looks vertical, from random starting tilts. Reports the mean SVV tilt (normal ±2.5°) and its variability, with the head tilt measured by the webcam during each setting. Optionally each eye separately (cyclotorsion difference).</p>
       <div class="row">
@@ -439,9 +458,36 @@
       <label class="chk"><input type="checkbox" id="bat_antisaccade" value="antisaccade"> Antisaccades</label>
       <label class="chk"><input type="checkbox" id="bat_blink" value="blink"> Blink rate</label>
       <label class="chk"><input type="checkbox" id="bat_mot" value="mot"> Object tracking</label>
+      <label class="chk"><input type="checkbox" id="bat_lateropulsion" value="lateropulsion"> Lateropulsion</label>
     </div>
     <p class="hint">The interactive tests (diplopia chart, tilt / skew, SVV) and the nystagmus recorder are run from their own cards.</p>
     <button class="primary" data-run="battery">Run full battery</button>
+  </div>
+
+  <h2 class="sectionTitle">HINTS battery <span class="tag">acute vestibular syndrome</span></h2>
+  <div class="card test battery">
+    <p><b>H</b>ead <b>I</b>mpulse, <b>N</b>ystagmus, <b>T</b>est of <b>S</b>kew – for a patient with acute, continuous vertigo and nystagmus. Any one central sign (<i>normal</i> head impulse, <i>direction-changing</i> or vertical nystagmus, <i>skew</i>) suggests a stroke rather than vestibular neuritis. The result is combined into one HINTS report; each part is also saved as its own result.</p>
+    <div class="row hintsList">
+      <label class="chk"><input type="checkbox" id="hints_hit" checked> Head impulse</label>
+      <label class="chk"><input type="checkbox" id="hints_nys" checked> Nystagmus (centre, right, left, no target)</label>
+      <label class="chk"><input type="checkbox" id="hints_skew" checked> Test of skew (cover test)</label>
+      <label class="chk"><input type="checkbox" id="hints_hear" checked> Ask about new hearing loss (HINTS plus)</label>
+    </div>
+    <div class="row">
+      <label>Head impulses
+        <select id="hitMode"><option value="examiner" selected>made by an examiner</option><option value="self">made by the subject (cued)</option></select>
+      </label>
+      <label>Impulses per side <input id="hitN" type="number" value="8" min="3" max="20" style="width:4em"></label>
+      <label>Time limit (s) <input id="hitDur" type="number" value="60" min="20" max="180" style="width:4em"></label>
+      <label>Nystagmus s / position <input id="hintsNysDur" type="number" value="10" min="5" max="30" style="width:4em"></label>
+      <label>Eccentric gaze (°) <input id="hintsEcc" type="number" value="20" min="10" max="30" style="width:4em"></label>
+      <label>Cover rounds <input id="coverReps" type="number" value="2" min="1" max="4" style="width:4em"></label>
+      <label class="chk"><input type="checkbox" id="hintsVoice" checked> Voice cues</label>
+    </div>
+    <p class="hint">Camera needed. For the head impulse test an examiner holds the head (hands above the ears, eyes and cheeks free) and makes small, fast, unpredictable turns. ⚠ Not for patients with neck injury or instability. A screening aid only – it must not be used to rule out a stroke.</p>
+    <button class="primary" id="btnHINTS">Run HINTS battery</button>
+    <button data-run="hit">Head impulse only</button>
+    <button data-run="cover">Test of skew only</button>
   </div>
 </section>
 

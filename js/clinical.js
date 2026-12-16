@@ -5,7 +5,7 @@ import { GAZE9 } from './analysis2.js';
 
 const ORDER9 = ['C', 'R', 'UR', 'U', 'UL', 'L', 'DL', 'D', 'DR'];
 
-function text(st, str, x, y, { size = 28, color = null, align = 'center', alpha = 1 } = {}) {
+export function text(st, str, x, y, { size = 28, color = null, align = 'center', alpha = 1 } = {}) {
   const c = st.ctx;
   c.save();
   c.globalAlpha = alpha;
@@ -93,7 +93,7 @@ export function pupilCheckSeg(bgCol, { title = 'Pupil check', minRate = 0.5 } = 
     exec: ({ app, stage, W, H }) => new Promise((resolve) => {
       const trk = app.tracker, hist = [];
       const off = trk.on((s) => {
-        hist.push({ t: s.t, ok: s.face && !s.blink, R: Number.isFinite(s.pR), L: Number.isFinite(s.pL) });
+        hist.push({ t: s.t, ok: s.face && !s.blink, R: Number.isFinite(s.pR), L: Number.isFinite(s.pL), pR: s.pR, pL: s.pL });
         while (hist.length && hist[0].t < s.t - 2) hist.shift();
       });
       const rate = (e) => { const h = hist.filter(x => x.ok); return h.length >= 5 ? h.filter(x => x[e]).length / h.length : NaN; };
@@ -148,6 +148,13 @@ export function pupilCheckSeg(bgCol, { title = 'Pupil check', minRate = 0.5 } = 
         });
         const worst = Math.min(Number.isFinite(rR) ? rR : 0, Number.isFinite(rL) ? rL : 0);
         text(stage, 'Pupil check – green ring = detected pupil, blue ring = iris', W / 2, H * 0.08, { size: 20, color: '#ddd' });
+        // live pupil sizes (≈ mm, 11.7-mm iris) and the difference measured in the same frames
+        const both = hist.filter(x => x.ok && Number.isFinite(x.pR) && Number.isFinite(x.pL));
+        if (both.length >= 10) {
+          const med = (a) => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+          const mR = med(both.map(x => x.pR)) * 11.7, mL = med(both.map(x => x.pL)) * 11.7, d = med(both.map(x => (x.pR - x.pL) * 11.7));
+          text(stage, `Right ≈ ${mR.toFixed(1)} mm · Left ≈ ${mL.toFixed(1)} mm · difference ${d >= 0 ? '+' : ''}${d.toFixed(1)} mm${Math.abs(d) >= 0.4 ? ` (${d > 0 ? 'right' : 'left'} larger)` : ''}`, W / 2, H * 0.14, { size: 17, color: Math.abs(d) >= 0.4 ? '#fc3' : '#aaa' });
+        }
         if (hist.length > 20 && worst < minRate)
           text(stage, '⚠ The pupil cannot be tracked reliably.\nTry: a lamp in front of the face (not behind), move closer (30–40 cm), remove glasses, open the eyes wide.\nDark-brown irises often cannot be measured with a normal webcam – an infrared (night-vision) camera works best.',
             W / 2, y0Txt(), { size: 16, color: '#f77' });
@@ -195,6 +202,8 @@ export function buildPLR(geom, W, H, o) {
     segs.push({ name: 'Dark again', kind: 'plr', dur: Math.min(8, o.adapt), meta: { phase: 'dark2' }, onStart: grab,
       draw: (st) => { st.clear(bgCol); dot(st, '#701010'); flag(st); }, target: () => ({ x: W / 2, y: H / 2 }), lum: () => bgLum });
   }
+  if (o.aniso) return { type: 'plr', label: 'Pupil size & anisocoria (dark / light)', segs, pupil: true, noDrift: true, opts: o, bg: bgCol,
+    intro: `<b>Before you start:</b> turn the <b>screen brightness to maximum</b>, dim the room lights but keep a lamp lighting the face from the front, and sit about <b>30–40 cm</b> from the screen.<br>Keep looking at the small dot: ${o.adapt} s dark, ${o.light} s white, then dark again. Pupil sizes are compared in dark and light.` };
   return { type: 'plr', label: 'Pupillary light reflex', segs, pupil: true, noDrift: true, opts: o, bg: bgCol,
     intro: `<b>Before you start:</b> turn the <b>screen brightness to maximum</b>, dim the room lights but keep a lamp lighting the face from the front, and sit about <b>30–40 cm</b> from the screen (closer = brighter flash).<br>Keep looking at the small dot. After ${o.adapt} s in the dark the screen flashes <b>white ${o.n} times</b> (${o.flash}-s flashes)${o.light > 0 ? `, then stays white for ${o.light} s and dark again (pupil size in light vs dark)` : ''}.<br><small style="color:#f7b955">⚠ Do not take this test if you have photosensitive epilepsy.</small>` };
 }

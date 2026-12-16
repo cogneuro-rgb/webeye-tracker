@@ -8,7 +8,8 @@ import { makePlot, drawCalPlot } from './plots.js';
 import { renderHeatmap, recordReplay, detectFixations, baseSize, radiusPx } from './heatmap.js';
 import * as db from './store.js';
 import { runSVV, runOTR } from './tilt.js';
-import { buildGaze9, buildPLR, buildPtosis, buildVOR, buildConvergence, buildAntisaccade, buildBlink, buildMOT, runDiplopia } from './clinical.js';
+import { buildGaze9, buildPLR, buildPtosis, buildVOR, buildConvergence, buildAntisaccade, buildBlink, buildMOT, runDiplopia, askChoice } from './clinical.js';
+import { buildLateropulsion, buildHIT, buildCoverTest } from './clinical2.js';
 import { renderFigure, LIGHT } from './charts.js';
 import { metricsCSV, exportPDF } from './report.js';
 import { EyeVideoRecorder } from './eyecrop.js';
@@ -380,8 +381,18 @@ function buildDef(kind, W, H) {
   if (kind === 'okn') return buildOKN(geom, W, H, { speed: Number($('oknSpeed').value) || 20, period: Number($('oknPeriod').value) || 6, dur: Number($('oknDur').value) || 15, vert: $('oknVert').checked });
   const n = (id, d) => { const v = Number($(id).value); return Number.isFinite(v) && v > 0 ? v : d; };
   if (kind === 'gaze9') { const cam = $('g9Mode').value === 'camera'; return buildGaze9(geom, W, H, { mode: cam ? 'camera' : 'target', dur: Math.max(cam ? 3.5 : 2, n('g9Dur', 3)), ecc: n('g9Ecc', 20), photos: $('g9Photo').checked, voice: $('g9Voice').checked }); }
-  if (kind === 'plr') return buildPLR(geom, W, H, { n: Math.round(n('plrN', 4)), flash: n('plrFlash', 1), interval: n('plrInt', 6), adapt: n('plrAdapt', 10),
-    light: Number($('plrLight').value) || 0, bg: $('plrBg').value, check: $('plrCheck').checked && tracker.mode === 'camera' });
+  if (kind === 'plr') {
+    const aniso = $('plrMode').value === 'aniso';
+    return buildPLR(geom, W, H, { n: aniso ? 0 : Math.round(n('plrN', 4)), flash: n('plrFlash', 1), interval: n('plrInt', 6), adapt: aniso ? Math.max(10, n('plrAdapt', 10)) : n('plrAdapt', 10),
+      light: aniso ? Math.max(10, Number($('plrLight').value) || 0) : Number($('plrLight').value) || 0, bg: $('plrBg').value, check: $('plrCheck').checked && tracker.mode === 'camera', aniso });
+  }
+  if (kind === 'lateropulsion') return buildLateropulsion(geom, W, H, { n: Math.round(n('lpN', 5)), closed: n('lpClosed', 6), sacc: $('lpSacc').checked, saccN: 8, amp: n('lpAmp', 10), voice: $('lpVoice').checked });
+  if (kind === 'hit') return buildHIT(geom, W, H, { mode: $('hitMode').value, n: Math.round(n('hitN', 8)), dur: n('hitDur', 60), voice: $('hintsVoice').checked });
+  if (kind === 'cover') return buildCoverTest(geom, W, H, { reps: Math.round(n('coverReps', 2)), voice: $('hintsVoice').checked });
+  if (kind === 'hintsnys') {
+    const d = buildFixation(geom, W, H, { positions: ['centre', 'right', 'left', 'blank'], dur: n('hintsNysDur', 10), ecc: n('hintsEcc', 20) });
+    return { ...d, label: 'Nystagmus (HINTS): centre, right, left, no target', intro: 'Look at the dot and keep your eyes on it; it moves to the right and to the left. Then the screen goes blank – keep looking straight ahead at the same place. Keep your head still.' };
+  }
   if (kind === 'ptosis') return buildPtosis(geom, W, H, { dur: n('ptDur', 60), up: n('ptUp', 25), base: 8, ret: 8 });
   if (kind === 'vor') return buildVOR(geom, W, H, { axis: $('vorAxis').value, freq: n('vorFreq', 1), dur: n('vorDur', 20), sound: $('vorSound').checked, voice: $('vorVoice').checked });
   if (kind === 'convergence') {
@@ -391,7 +402,7 @@ function buildDef(kind, W, H) {
     def.finish = (res) => {
       f0?.(res);
       const sid = res.subject?.id || '';
-      const p = results.find(r => r.type === 'plr' && (r.subject?.id || '') === sid && r.analysis?.plr);
+      const p = results.find(r => r.type === 'plr' && (r.subject?.id || '') === sid && r.analysis?.plr && (Number.isFinite(r.analysis.plr.relR) || Number.isFinite(r.analysis.plr.relL)));
       if (p) res.lightReflex = { ...p.analysis.plr, id: p.id, created: p.created };
     };
     return def;
@@ -401,26 +412,46 @@ function buildDef(kind, W, H) {
   if (kind === 'mot') return buildMOT(geom, W, H, { n: Math.round(n('motN', 6)), speed: n('motSpeed', 8), trials: Math.round(n('motTrials', 5)), dur: n('motDur', 8) });
 }
 
-async function runKinds(kinds) {
-  if (!requireTracking()) return;
+async function runKinds(kinds, { after } = {}) {
+  if (!requireTracking()) return [];
   readSettings();
   await stage.open({ bg: app.settings.bg, sim: tracker.mode === 'sim' });
   if (model.calibrated && model.m.meta?.W && (Math.abs(model.m.meta.W - stage.W) > 30 || Math.abs(model.m.meta.H - stage.H) > 30))
     toast('Screen size differs from calibration – re-calibrate for accurate results.', 6000);
   if (!model.calibrated) toast('Not calibrated – using an anatomical approximation (amplitudes are estimates).', 5000);
-  if (kinds.some(k => ['vor', 'convergence', 'plr', 'ptosis', 'gaze9', 'blink'].includes(k)) && tracker.mode === 'sim')
+  if (kinds.some(k => ['vor', 'convergence', 'plr', 'ptosis', 'gaze9', 'blink', 'hit', 'lateropulsion', 'cover'].includes(k)) && tracker.mode === 'sim')
     toast('Mouse simulation: head movement, vergence and real eye photos are not simulated – use a camera for these tests.', 6000);
   const done = [];
   for (let i = 0; i < kinds.length; i++) {
     const def = buildDef(kinds[i], stage.W, stage.H);
-    const res = await runTest(app, def, { keepOpen: i < kinds.length - 1, alreadyOpen: true });
+    const res = await runTest(app, def, { keepOpen: i < kinds.length - 1 || !!after, alreadyOpen: true });
     if (!res) break;
     if (res.samples.length > 5) { await addResult(res); done.push(res); }
-    if (res.aborted) break;
+    if (res.aborted) { done.aborted = true; break; }
   }
+  if (after && !done.aborted && !stage.aborted) { try { done.extra = await after(stage); } catch (e) { console.warn(e); } }
   stage.close();
   if (done.length) { showTab('results'); document.getElementById(`res-${done[0].id}`)?.scrollIntoView({ behavior: 'smooth' }); }
+  return done;
 }
+
+// HINTS battery: head impulse, nystagmus, test of skew (+ hearing question), combined into one result
+$('btnHINTS').addEventListener('click', async () => {
+  const kinds = [['hints_hit', 'hit'], ['hints_nys', 'hintsnys'], ['hints_skew', 'cover']].filter(([id]) => $(id).checked).map(([, k]) => k);
+  const hear = $('hints_hear').checked;
+  if (!kinds.length && !hear) return toast('Tick at least one HINTS part.');
+  if (kinds.includes('hit') && tracker.mode === 'off') return toast('The head impulse test needs the camera – start it in Camera & setup.', 6000);
+  const done = await runKinds(kinds, { after: hear ? (st) => askChoice(st, 'HINTS plus: has the patient noticed <b>new hearing loss</b> (one ear) since the vertigo started?', [['Y', 'Yes'], ['N', 'No'], ['U', 'Not sure']]) : null });
+  if (!done || (!done.length && !done.extra)) return;
+  const pick = (type) => done.find(r => r.type === type);
+  const hit = pick('hit'), nys = pick('fixation'), cov = pick('cover');
+  const res = { id: Math.random().toString(36).slice(2, 9), type: 'hints', label: 'HINTS (head impulse, nystagmus, test of skew)', created: new Date().toISOString(), subject: app.subject(),
+    W: innerWidth, H: innerHeight, geom: null, calibrated: model.calibrated, mode: tracker.mode, segments: [], samples: [], noSamples: true,
+    hints: { hit: hit?.analysis.hit || null, nys: nys?.analysis.nys || null, skew: cov?.analysis.cover || null, hearing: done.extra || null,
+      ids: done.map(r => r.id), parts: kinds, aborted: !!done.aborted } };
+  await addResult(res);
+  showTab('results'); document.getElementById(`res-${res.id}`)?.scrollIntoView({ behavior: 'smooth' });
+});
 document.querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', () => {
   const k = b.dataset.run;
   if (k !== 'battery') return runKinds([k]);

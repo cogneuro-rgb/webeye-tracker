@@ -4,6 +4,7 @@ import { approxDeg, median as med0 } from './gaze.js';
 import { indexRange, detectSaccades, nystagmusAxis } from './analysis.js';
 import { classifyNystagmus } from './nystagmus.js';
 import { analyseSVV, analyseOTR, vmisText, VMIS_FLAG } from './analysis3.js';
+import { analyseLateropulsion, analyseHIT, analyseCover, analyseHINTS } from './analysis4.js';
 
 export const IRIS_MM = 11.7;
 const fin = Number.isFinite;
@@ -34,7 +35,7 @@ export const FIELD = {
 };
 const EYE = { R: 'right', L: 'left' };
 
-export const CLINICAL_TYPES = new Set(['gaze9', 'plr', 'ptosis', 'vor', 'convergence', 'antisaccade', 'blink', 'mot', 'diplopia', 'svv', 'otr']);
+export const CLINICAL_TYPES = new Set(['gaze9', 'plr', 'ptosis', 'vor', 'convergence', 'antisaccade', 'blink', 'mot', 'diplopia', 'svv', 'otr', 'lateropulsion', 'hit', 'cover', 'hints']);
 
 export function analyseClinical(res, D) {
   switch (res.type) {
@@ -49,6 +50,10 @@ export function analyseClinical(res, D) {
     case 'diplopia': return analyseDiplopia(res);
     case 'svv': return analyseSVV(res);
     case 'otr': return analyseOTR(res);
+    case 'lateropulsion': return analyseLateropulsion(res, D);
+    case 'hit': return analyseHIT(res, D);
+    case 'cover': return analyseCover(res);
+    case 'hints': return analyseHINTS(res);
   }
   return { summary: [], notes: [], tables: [], plots: [] };
 }
@@ -204,6 +209,78 @@ function analyseGaze9(res, D) {
   };
 }
 
+// ---- anisocoria: R − L diameter measured in the same frames (cancels head movement / distance), with its uncertainty
+const ANISO_MIN = 0.4;   // mm – smallest clinically meaningful anisocoria
+function anisocoria(res, { adapt, light, dark2, flashes }) {
+  const summary = [], notes = [];
+  const pair = (s) => s.face && !s.blink && fin(s.pR) && fin(s.pL);
+  const inSeg = (sg, from = 0.4) => (sg ? res.samples.filter(s => pair(s) && s.t >= sg.t0 + from * (sg.t1 - sg.t0) && s.t <= sg.t1) : []);
+  const darkS = [...inSeg(adapt), ...inSeg(dark2)];
+  // flash intervals: the last 2.5 s before each next flash are dark too
+  for (const f of flashes) for (const s of res.samples) if (pair(s) && s.t >= f.end - 2.5 && s.t <= f.end && s.t >= f.t + f.dur + 2) darkS.push(s);
+  let lightS = inSeg(light, 0.3);
+  if (!lightS.length) for (const f of flashes) for (const s of res.samples) if (pair(s) && s.t >= f.t + Math.min(0.6, f.dur * 0.6) && s.t <= f.t + f.dur) lightS.push(s);
+  const stat = (S) => {
+    const d = S.map(s => (s.pR - s.pL) * IRIS_MM);
+    if (d.length < 20) return { n: d.length, ok: false };
+    const m = median(d), q = (p) => { const a = [...d].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(p * a.length))]; };
+    const spread = (q(0.75) - q(0.25)) / 1.349;
+    // frames are correlated (≈ 3 frames / independent value at 30 fps); 95% interval of the median
+    const nEff = Math.max(3, d.length / 3), ci = 1.96 * 1.253 * spread / Math.sqrt(nEff);
+    return { n: d.length, ok: true, d: m, ci, sdFrame: spread, R: median(S.map(s => s.pR * IRIS_MM)), L: median(S.map(s => s.pL * IRIS_MM)) };
+  };
+  const dk = stat(darkS), lt = stat(lightS);
+  const total = res.samples.filter(s => s.face && !s.blink).length || 1;
+  const both = res.samples.filter(pair).length / total;
+  const result = { dark: dk, light: lt, both };
+  const row = (name, x) => [name, x.n, x.ok ? f1(x.R) : '–', x.ok ? f1(x.L) : '–', x.ok ? sgnTxt(x.d) : '–', x.ok ? `± ${f1(x.ci, 2)}` : '–', x.ok ? (Math.abs(x.d) >= ANISO_MIN && Math.abs(x.d) > x.ci ? 'yes' : Math.abs(x.d) + x.ci < ANISO_MIN ? 'no' : 'uncertain') : 'not measurable'];
+  const table = { title: 'Anisocoria (both pupils measured in the same frames)', cols: ['Condition', 'Frames', 'Right mm', 'Left mm', 'R − L mm', '95% interval', `Anisocoria ≥ ${ANISO_MIN} mm`], rows: [row('Dark', dk), row('Light', lt)] };
+  if (!dk.ok && !lt.ok) {
+    summary.push({ level: 'warning', text: `<b>Anisocoria could not be assessed</b> – both pupils were measured together in only ${pct(both)} of the frames. Improve the pupil/iris contrast (front light, closer to the camera, infrared camera).` });
+    return { summary, notes, table, result };
+  }
+  const sig = (x) => x.ok && Math.abs(x.d) >= ANISO_MIN && Math.abs(x.d) > x.ci;
+  const big = (x) => (x.d > 0 ? 'right' : 'left');
+  const fmt = (x, nm) => (x.ok ? `${f1(Math.abs(x.d))} ± ${f1(x.ci, 2)} mm in the ${nm} (${big(x)} larger; ${f1(x.R)} / ${f1(x.L)} mm)` : `not measurable in the ${nm}`);
+  if (sig(dk) || sig(lt)) {
+    let txt = `<b>Anisocoria detected</b>: ${fmt(dk, 'dark')}, ${fmt(lt, 'light')}. `;
+    let level = Math.max(dk.ok ? Math.abs(dk.d) : 0, lt.ok ? Math.abs(lt.d) : 0) >= 1 ? 'warning' : 'info';
+    // which condition makes it larger? (same-sign difference compared between dark and light)
+    if (dk.ok && lt.ok) {
+      const ad = Math.abs(dk.d), al = Math.abs(lt.d), sameSide = Math.sign(dk.d) === Math.sign(lt.d) || ad < 0.2 || al < 0.2;
+      const lid = lidDiff(res);
+      if (sameSide && ad - al >= 0.4) {
+        const small = dk.d > 0 ? 'left' : 'right';
+        txt += `Greater in the <b>dark</b> → the smaller (<b>${small}</b>) pupil dilates poorly – <b>sympathetic pattern</b>`;
+        if (lid && lid.lower === small && lid.diff >= 0.7) { txt += `, with the ${small} upper lid ${f1(lid.diff)} mm lower (mild ptosis) → <b>${small} Horner syndrome</b> likely (in a vestibular / brainstem context consider a lateral medullary lesion; otherwise carotid dissection, apical lung lesion).`; level = 'critical'; }
+        else txt += ` (Horner syndrome: look for mild ptosis and anhidrosis on the ${small} side; apraclonidine / cocaine drops confirm).`;
+      } else if (sameSide && al - ad >= 0.4) {
+        const large = lt.d > 0 ? 'right' : 'left';
+        txt += `Greater in the <b>light</b> → the larger (<b>${large}</b>) pupil constricts poorly – <b>parasympathetic pattern</b>`;
+        if (lid && lid.lower === large && lid.diff >= 1) { txt += `, with ptosis on the same side (${f1(lid.diff)} mm) → consider a <b>${large} III-nerve palsy</b> (urgent if new and painful – aneurysm).`; level = 'critical'; }
+        else txt += ' (tonic / Adie pupil, III-nerve palsy, pharmacological mydriasis, iris damage).';
+        if (level !== 'critical') level = 'warning';
+      } else if (!sameSide) txt += 'The larger pupil changes side between dark and light – probably measurement error; repeat.';
+      else txt += ad <= 1 && al <= 1 ? 'Similar in dark and light → most likely <b>physiological (simple) anisocoria</b> (up to 1 mm in ~20% of people), if both pupils react normally.' : 'Similar in dark and light but > 1 mm – check for a structural cause (iris, previous surgery) or repeat.';
+    } else txt += 'Measured in one condition only – the dark / light comparison (Horner vs parasympathetic) needs both.';
+    summary.push({ level, text: txt });
+  } else {
+    const unc = [dk, lt].some(x => x.ok && !(Math.abs(x.d) + x.ci < ANISO_MIN));
+    if (unc) summary.push({ level: 'info', text: `Anisocoria <b>uncertain</b>: ${fmt(dk, 'dark')}, ${fmt(lt, 'light')} – the measurement is too noisy to decide about a difference of ${ANISO_MIN} mm. Repeat with better pupil contrast.` });
+    else summary.push({ level: both < 0.3 ? 'info' : 'good', text: `No anisocoria (≥ ${ANISO_MIN} mm): difference ${dk.ok ? `${sgnTxt(dk.d)} mm in the dark` : ''}${dk.ok && lt.ok ? ', ' : ''}${lt.ok ? `${sgnTxt(lt.d)} mm in the light` : ''}.` });
+  }
+  if (both < 0.3) summary[summary.length - 1].text += ` <i>Low confidence: both pupils were measured together in only ${pct(both)} of the frames.</i>`;
+  notes.push(`Anisocoria uses frames in which both pupils were measured, so head movement and distance cancel out; the ± value is the 95% uncertainty. A difference of ${ANISO_MIN} mm or more that is larger than its uncertainty is reported. Sizes assume an 11.7 mm iris; a difference in iris size between the eyes would bias them.`);
+  return { summary, notes, table, result };
+}
+// upper-lid height difference (MRD1-like, mm) over the whole recording: which lid is lower?
+function lidDiff(res) {
+  const S = res.samples.filter(s => s.face && !s.blink && fin(s.mrdR) && fin(s.mrdL));
+  if (S.length < 20) return null;
+  const d = median(S.map(s => (s.mrdR - s.mrdL) * IRIS_MM));
+  return { diff: Math.abs(d), lower: d < 0 ? 'right' : 'left' };
+}
+
 // ======================================================================== 2. pupillary light reflex
 function pupilSeries(res, key) {
   const pts = [];
@@ -214,6 +291,17 @@ function pupilSeries(res, key) {
   return smoothMedian(kept, 0.2);
 }
 function analysePLR(res, D) {
+  const out = analysePLR0(res, D);
+  if (!res.segments.some(sg => sg.meta?.flash)) {
+    out.tables = out.tables.filter(t => t && !/flash/i.test(t.title));
+    out.figures = out.figures.filter(f => f.file !== 'pupil_average');
+    out.figures.forEach(f => { if (f.file === 'pupil_trace') f.title = 'Pupil diameter (mm) – light phase shaded'; });
+    out.legend = '';
+  }
+  out.tables = out.tables.filter(Boolean);
+  return out;
+}
+function analysePLR0(res, D) {
   const flashes = res.segments.filter(s => s.meta?.flash).map(s => ({ t: s.t0 + s.meta.flash[0], dur: s.meta.flash[1] - s.meta.flash[0], end: s.t1, trial: s.meta.trial }));
   const total = res.samples.filter(s => s.face).length || 1;
   const eyes = {};
@@ -280,29 +368,21 @@ function analysePLR(res, D) {
     const dk = [lvl(e, adapt, 3), lvl(e, dark2, 3)].filter(fin);
     sizes[e] = { dark: dk.length ? mean(dk) : eyes[e].base, light: fin(lvl(e, light, 3)) ? lvl(e, light, 3) : eyes[e].min };
   }
-  for (const e of ['R', 'L']) {
+  for (const e of flashes.length ? ['R', 'L'] : []) {
     const x = eyes[e];
     if (!x.n) { summary.push({ level: 'warning', text: `${EYE[e][0].toUpperCase() + EYE[e].slice(1)} pupil: no usable flash trials.` }); continue; }
     const txt = `${EYE[e][0].toUpperCase() + EYE[e].slice(1)} pupil: ${f1(x.base)} mm → ${f1(x.min)} mm, constriction <b>${pct(x.rel)}</b> (latency ${f1(x.lat * 1000, 0)} ms, max velocity ${f1(x.vmax)} mm/s, 75% re-dilation ${f1(x.t75)} s; ${x.n} flash${x.n > 1 ? 'es' : ''}).`;
     summary.push({ level: x.rel < 0.05 ? 'critical' : x.rel < 0.1 ? 'warning' : 'good', text: txt + (x.rel < 0.05 ? ' No measurable light reaction.' : x.rel < 0.1 ? ' Weak reaction.' : '') });
   }
   const dDark = sizes.R.dark - sizes.L.dark, dLight = sizes.R.light - sizes.L.light;
-  if (fin(dDark) && fin(dLight)) {
-    const ad = Math.abs(dDark), al = Math.abs(dLight);
-    const bigger = (d) => (d > 0 ? 'right' : 'left');
-    if (Math.max(ad, al) >= 1 || (Math.max(ad, al) >= 0.5 && Math.abs(ad - al) >= 0.5)) {
-      let txt = `<b>Pupil asymmetry (anisocoria)</b>: ${f1(ad)} mm in the dark (${bigger(dDark)} larger), ${f1(al)} mm in the light (${bigger(dLight)} larger). `;
-      if (ad - al >= 0.4) txt += `Greater in the <b>dark</b> → the <b>smaller (${dDark > 0 ? 'left' : 'right'}) pupil dilates poorly</b> – sympathetic pattern (e.g. Horner syndrome: look for ptosis on the same side).`;
-      else if (al - ad >= 0.4) txt += `Greater in the <b>light</b> → the <b>larger (${dLight > 0 ? 'right' : 'left'}) pupil constricts poorly</b> – parasympathetic pattern (III nerve palsy, tonic/Adie pupil, pharmacological).`;
-      else txt += 'Similar in dark and light → most likely physiological (simple) anisocoria, if ≤ 1 mm and both pupils react normally.';
-      summary.push({ level: Math.max(ad, al) >= 1 ? 'warning' : 'info', text: txt });
-    } else notes.push(`Pupils equal within ${Math.max(ad, al) < 0.5 ? '0.5' : '1'} mm in dark (${f1(sizes.R.dark)} / ${f1(sizes.L.dark)} mm) and light (${f1(sizes.R.light)} / ${f1(sizes.L.light)} mm).`);
-  }
+  const aniso = anisocoria(res, { adapt, light, dark2, flashes });
+  for (const v of aniso.summary) summary.push(v);
+  notes.push(...aniso.notes);
   if (R.n && L.n) {
     if (fin(R.rel) && fin(L.rel) && Math.abs(R.rel - L.rel) / Math.max(R.rel, L.rel, 0.01) > 0.35)
       summary.push({ level: 'warning', text: `Asymmetric constriction (right ${pct(R.rel)} vs left ${pct(L.rel)}). With both eyes lit together this points to an efferent (III nerve / iris) problem on the weaker side rather than an optic-nerve defect.` });
   }
-  notes.push('Both eyes see the screen, so a relative afferent pupillary defect (swinging-flashlight test) cannot be tested here.');
+  if (flashes.length) notes.push('Both eyes see the screen, so a relative afferent pupillary defect (swinging-flashlight test) cannot be tested here.');
   notes.push('Typical healthy response to a bright flash: 20–40% constriction, latency ~200–300 ms. Screen flashes are weaker than a clinical light source; webcam timing adds ±1 frame. Sizes assume an 11.7 mm iris.');
   const t0 = res.segments[0]?.t0 ?? 0, t1 = res.segments[res.segments.length - 1]?.t1 ?? 0;
   const flashShades = flashes.map(f => ({ a: f.t, b: f.t + f.dur, color: '--warning', label: '' }));
@@ -311,6 +391,7 @@ function analysePLR(res, D) {
     summary, notes,
     tables: [{ title: 'Pupil size in dark and light (≈ mm)', cols: ['Eye', 'Dark', 'Light', 'Dark − light'],
       rows: [...['R', 'L'].map(e => [EYE[e], f1(sizes[e].dark), f1(sizes[e].light), f1(sizes[e].dark - sizes[e].light)]), ['Difference R − L', sgnTxt(dDark), sgnTxt(dLight), '']] },
+    aniso.table,
     { title: 'Light reflex (medians over flashes)', cols: ['Eye', 'Baseline (dark) mm', 'Minimum mm', 'Constriction', 'Latency ms', 'Max constriction velocity mm/s', '75% re-dilation s', 'Flashes used', 'Frames measured'],
       rows: ['R', 'L'].map(e => { const x = eyes[e]; return [EYE[e], f1(x.base), f1(x.min), pct(x.rel), f1(x.lat * 1000, 0), f1(x.vmax), f1(x.t75), `${x.n}/${flashes.length}`, pct(x.valid)]; }) },
     { title: 'Individual flashes', cols: ['Flash', 'R baseline mm', 'R constriction', 'R latency ms', 'L baseline mm', 'L constriction', 'L latency ms'],
@@ -323,7 +404,7 @@ function analysePLR(res, D) {
         lines: [{ label: 'Right pupil', color: '--series-3', t: avg.R.t, y: avg.R.y }, { label: 'Left pupil', color: '--series-4', t: avg.L.t, y: avg.L.y }] },
     ],
     plots: [],
-    plr: { relR: R.rel, relL: L.rel, validR: R.valid, validL: L.valid, darkR: sizes.R.dark, darkL: sizes.L.dark, lightR: sizes.R.light, lightL: sizes.L.light },
+    plr: { relR: R.rel, relL: L.rel, validR: R.valid, validL: L.valid, darkR: sizes.R.dark, darkL: sizes.L.dark, lightR: sizes.R.light, lightL: sizes.L.light, aniso: aniso.result },
     legend: 'Latency = time from flash onset to 10% of the constriction; velocity = steepest constriction; re-dilation = time from the minimum to 75% recovery.',
   };
 }

@@ -314,7 +314,25 @@ function analyseFixation(res, D) {
     plots: segs.filter(s => !s.empty).map(s => ({ title: s.name, si: s.si, t0: res.segments[s.si].t0, t1: res.segments[s.si].t1, sacc: s.sacc, kind: 'fix' })),
     legend: 'SPV = slow-phase velocity (+ = rightward / downward drift). Fast phases are counted from the velocity-threshold detector; positive horizontal = subject\'s right.',
     segs,
+    nys: nysSummary(by, cls),
   };
+}
+
+// compact description of the nystagmus for the HINTS battery
+function nysSummary(by, cls) {
+  const P = ['centre', 'video', 'left', 'right', 'blank'].filter(p => by[p]);
+  const hd = (p) => (by[p]?.h.jerk ? by[p].h.dom : 0), vd = (p) => (by[p]?.v.jerk ? by[p].v.dom : 0);
+  const present = cls.present || P.some(p => hd(p) || vd(p));
+  const L = hd('left'), R = hd('right'), C = hd('centre') || hd('video');
+  // direction-changing: beats to the left on left gaze and to the right on right gaze (or opposite beats on the two sides)
+  const dirChanging = !!(L && R && L !== R);
+  const vC = vd('centre') || vd('video');
+  const vertical = vC > 0 ? 'downbeat' : vC < 0 ? 'upbeat' : /down-?beat/i.test(cls.type || '') ? 'downbeat' : /up-?beat/i.test(cls.type || '') ? 'upbeat' : '';
+  const dirs = P.map(hd).filter(Boolean);
+  const dom = !dirChanging && dirs.length && dirs.every(d => d === dirs[0]) ? dirs[0] : 0;
+  const spv = (p) => (by[p]?.h.jerk ? Math.abs(by[p].h.spv) : 0);
+  const fixSupp = !!(by.blank && spv('blank') > 1.5 && spv('blank') >= 1.5 * spv('centre'));
+  return { present, type: cls.type, dirChanging, vertical, dom, fixSupp, byPos: Object.fromEntries(P.map(p => [p, { h: hd(p), v: vd(p), spv: by[p].h.spv }])) , centre: C };
 }
 
 // ---------------------------------------------------------------- pursuit
