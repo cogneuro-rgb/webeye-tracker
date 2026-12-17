@@ -482,6 +482,10 @@ function analysePtosis(res, D) {
   const vEarly = median(samplesIn(res, upStart, upStart + 5).map(s => s.V)), vLate = median(samplesIn(res, up.t1 - 5, up.t1).map(s => s.V));
   const vDrift = deg('V', vLate - vEarly);
   if (fin(vDrift) && vDrift > 3) notes.push(`The eyes drifted down by ${f1(vDrift)}° during the up-gaze phase – the lid follows the eye, so part of the lid descent may reflect gaze drift (or fatigue of the elevators).`);
+  const um = up.meta || {};
+  if (um.above) notes.push(`Up-gaze: the subject looked at a spot about ${f1(um.want, 0)}° above the screen (the screen reaches only ${f1(um.reach, 0)}° above centre), so eye elevation was not checked against a target – compare the eye position trace if in doubt.`);
+  else if (fin(um.want) && fin(um.tdeg?.y) && -um.tdeg.y < um.want - 3)
+    summary.push({ level: 'warning', text: `The up-gaze target was only ${f1(-um.tdeg.y, 0)}° above centre (asked ${f1(um.want, 0)}°) because the screen is small – less elevation fatigues the lid less, so a negative result is weaker. Use <i>A spot above the screen</i> (phone) or a larger screen.` });
   const bl = blinkEpisodes(res, upStart, up.t1);
   notes.push(`Blinks during up-gaze: ${bl.length} (${f1(bl.length / ((up.t1 - upStart) / 60), 0)}/min).`);
   notes.push('Myasthenic ptosis typically appears or worsens within 1–2 min of sustained up-gaze and improves after rest or an ice pack. Raising the eyebrows (frontalis) or tilting the head back masks ptosis. Lid landmarks from a webcam are approximate – review the eye video if recorded.');

@@ -172,7 +172,8 @@ details summary { cursor: pointer; color: var(--text-secondary); }
   border: 3px solid #ff2e88; box-shadow: 0 0 0 2px #fff8; pointer-events: none; left: 0; top: 0; transition: none; }
 
 #toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: #000e; color: #fff; border: 1px solid var(--border);
-  padding: .55rem 1rem; border-radius: 8px; display: none; z-index: 300; max-width: 90vw; }
+  padding: .55rem 1rem; border-radius: 8px; display: none; z-index: 300; max-width: 90vw;
+  pointer-events: none; /* never swallow a tap on the button (or test screen) underneath */ }
 #toast.show { display: block; }
 
 /* report logo */

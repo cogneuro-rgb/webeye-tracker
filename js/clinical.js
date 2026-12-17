@@ -213,20 +213,42 @@ export function buildPtosis(geom, W, H, o) {
   const sz = targetSize(geom) * 1.2;
   const c = place(geom, W, H, 0, 0);
   const up = place(geom, W, H, 0, -o.up, 0.02);
+  const reach = -up.dy; // how far above centre the screen lets the dot go
+  // a phone screen reaches only ~8–10° up: then the subject looks at a spot above the screen instead
+  const above = o.mode === 'above' || (o.mode !== 'screen' && reach < o.up - 5);
+  const upSeg = above
+    ? { name: `Sustained up-gaze ${o.dur} s (spot above the screen)`, kind: 'ptosis', dur: o.dur,
+      meta: { phase: 'up', above: true, tdeg: { x: 0, y: -o.up }, reach, want: o.up },
+      onStart: () => { beep(880, 0.25); say('Look up at your spot. Keep looking until the beep.', { freq: 880 }); },
+      draw: (st, t) => {
+        const ah = Math.min(90, H * 0.12), x = W / 2, y = Math.max(24, H * 0.06);
+        const k = st.ctx; k.fillStyle = st.isDark() ? '#fff' : '#000';
+        k.beginPath(); k.moveTo(x, y); k.lineTo(x - ah * 0.5, y + ah * 0.6); k.lineTo(x + ah * 0.5, y + ah * 0.6); k.fill();
+        k.fillRect(x - ah * 0.14, y + ah * 0.55, ah * 0.28, ah * 0.7);
+        text(st, 'LOOK UP at your spot\nabove the screen\nuntil the beep', W / 2, H * 0.42, { size: 26 });
+        text(st, `${Math.max(0, Math.ceil(o.dur - t))} s`, W / 2, H - 30, { size: 16, alpha: 0.45 });
+      }, target: () => null }
+    : { name: `Sustained up-gaze ${o.dur} s`, kind: 'ptosis', dur: o.dur, meta: { phase: 'up', tdeg: { x: up.dx, y: up.dy }, reach, want: o.up },
+      onStart: () => beep(880, 0.12),
+      draw: (st, t) => {
+        st.target(up.x, up.y, sz);
+        text(st, `keep looking up · ${Math.max(0, Math.ceil(o.dur - t))} s`, W / 2, H - 30, { size: 16, alpha: 0.45 });
+      }, target: () => up };
+  const intro = above
+    ? `<b>Before you start:</b> pick a spot on the wall in front of you, <b>about ${o.up}° above the screen</b> (high on the wall, e.g. near the ceiling line), that you can look at <b>with your eyes only</b>.<br>
+       Look at the dot. At the <b>beep</b> (and an arrow ↑) look up at your spot and <b>keep looking at it for ${o.dur} s</b> – the screen is too small for the dot to go high enough.
+       At the second beep look back at the dot.<br>Keep your head level – do not tilt your head back or raise your eyebrows. The phone must stay still.`
+    : `Look at the dot. It will move to the top of the screen: <b>keep looking up at it for ${o.dur} s</b> without blinking more than you need to.<br>Keep your head level – do not tilt your head back or raise your eyebrows. Then look back to the centre.`;
   return {
-    type: 'ptosis', label: 'Fatigable ptosis (sustained up-gaze)', opts: o,
+    type: 'ptosis', label: 'Fatigable ptosis (sustained up-gaze)', opts: { ...o, above, reach: +reach.toFixed(1) },
     segs: [
       { name: 'Primary gaze (baseline)', kind: 'ptosis', dur: o.base, meta: { phase: 'base' }, draw: (st) => st.target(c.x, c.y, sz), target: () => c },
-      { name: `Sustained up-gaze ${o.dur} s`, kind: 'ptosis', dur: o.dur, meta: { phase: 'up', tdeg: { x: up.dx, y: up.dy } },
-        onStart: () => beep(880, 0.12),
-        draw: (st, t) => {
-          st.target(up.x, up.y, sz);
-          text(st, `keep looking up · ${Math.max(0, Math.ceil(o.dur - t))} s`, W / 2, H - 30, { size: 16, alpha: 0.45 });
-        }, target: () => up },
-      { name: 'Back to primary gaze (lid twitch)', kind: 'ptosis', dur: o.ret, meta: { phase: 'return' }, onStart: () => beep(660, 0.12),
+      upSeg,
+      { name: 'Back to primary gaze (lid twitch)', kind: 'ptosis', dur: o.ret, meta: { phase: 'return' },
+        onStart: () => { beep(660, 0.25); if (above) say('Look back at the dot.', { freq: 660 }); },
         draw: (st) => st.target(c.x, c.y, sz), target: () => c },
     ],
-    intro: `Look at the dot. It will move to the top of the screen: <b>keep looking up at it for ${o.dur} s</b> without blinking more than you need to.<br>Keep your head level – do not tilt your head back or raise your eyebrows. Then look back to the centre.` };
+    intro };
 }
 
 // ---------------------------------------------------------------- 4. vestibulo-ocular reflex (head movement with fixation)

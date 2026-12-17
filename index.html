@@ -306,6 +306,11 @@
       <div class="row">
         <label>Up-gaze (s) <input id="ptDur" type="number" value="60" min="20" max="240" style="width:4.5em"></label>
         <label>Target height (°) <input id="ptUp" type="number" value="25" min="5" max="40" style="width:4em"></label>
+        <label>Up-gaze target <select id="ptMode">
+          <option value="auto" selected>Auto – a spot above the screen if the screen is too small</option>
+          <option value="screen">Dot on the screen</option>
+          <option value="above">A spot above the screen (phone)</option>
+        </select></label>
       </div>
       <button class="primary" data-run="ptosis">Run ptosis test</button>
     </div>

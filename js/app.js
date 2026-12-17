@@ -418,7 +418,7 @@ function buildDef(kind, W, H) {
     const d = buildFixation(geom, W, H, { positions: ['centre', 'right', 'left', 'blank'], dur: n('hintsNysDur', 10), ecc: n('hintsEcc', 20) });
     return { ...d, label: 'Nystagmus (HINTS): centre, right, left, no target', intro: 'Look at the dot and keep your eyes on it; it moves to the right and to the left. Then the screen goes blank – keep looking straight ahead at the same place. Keep your head still.' };
   }
-  if (kind === 'ptosis') return buildPtosis(geom, W, H, { dur: n('ptDur', 60), up: n('ptUp', 25), base: 8, ret: 8 });
+  if (kind === 'ptosis') return buildPtosis(geom, W, H, { dur: Math.max(10, n('ptDur', 60)), up: Math.min(40, Math.max(5, n('ptUp', 25))), mode: $('ptMode').value, base: 8, ret: 8 });
   if (kind === 'vor') return buildVOR(geom, W, H, { axis: $('vorAxis').value, freq: n('vorFreq', 1), dur: n('vorDur', 20), sound: $('vorSound').checked, voice: $('vorVoice').checked });
   if (kind === 'convergence') {
     const def = buildConvergence(geom, W, H, { cycles: Math.round(n('cvCycles', 3)), dur: n('cvDur', 4), near: $('cvNear').value, voice: $('cvVoice').checked });

@@ -1,4 +1,14 @@
 // Full-screen stimulus stage shared by calibration, tests and heatmap viewing.
+import { unlockAudio } from './audio.js';
+
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+// true = landscape, from the device orientation (not the window shape, which the on-screen keyboard and browser bars change)
+const deviceLandscape = () => {
+  const t = screen.orientation?.type;
+  if (t) return t.startsWith('landscape');
+  if (typeof window.orientation === 'number') return Math.abs(window.orientation) === 90;
+  return null;
+};
 
 export class Stage {
   constructor() {
@@ -16,16 +26,24 @@ export class Stage {
       if (e.key === 'Escape') { this.abort(); }
       if ((e.key === ' ' || e.key === 'Enter') && this._startResolve) { e.preventDefault(); this._startResolve(); }
     };
-    this._onClick = () => { if (this._startResolve) this._startResolve(); };
+    // tap to start; audio is unlocked inside the tap itself (iOS allows sound only from a user gesture)
+    this._onClick = (e) => {
+      if (e?.target?.closest?.('#stageClose')) return;
+      if (this._startResolve) { unlockAudio(); this._startResolve(); }
+    };
     this._onFs = () => { if (this.isOpen && this.wasFullscreen && !document.fullscreenElement) this.abort(); };
     // a test is laid out for the screen it started on: rotating the phone mid-test stops it
-    addEventListener('resize', () => {
+    const onTurn = () => {
       if (!this.isOpen) return;
-      if (this.openLandscape != null && (this.W > this.H) !== this.openLandscape && !this.aborted) {
+      const now = deviceLandscape();
+      if (this.openLandscape != null && now != null && now !== this.openLandscape && !this.aborted) {
         this.rotated = true; this.abort(); dispatchEvent(new Event('stage-rotated'));
       }
       this.resize();
-    });
+    };
+    addEventListener('resize', onTurn);
+    screen.orientation?.addEventListener?.('change', onTurn);
+    addEventListener('orientationchange', onTurn);
     // visible Stop button – the only way out on touch screens without an Esc key
     const btn = document.getElementById('stageClose');
     if (btn) {
@@ -39,28 +57,37 @@ export class Stage {
 
   async open({ bg = '#c8c8c8', fullscreen = true, sim = false } = {}) {
     this.aborted = false;
+    this.rotated = false;
     this.bg = bg;
     this.el.style.background = bg;
     this.el.classList.toggle('sim', sim);
+    // a focused number field keeps the phone keyboard up, which resizes the page while the test starts
+    try { if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); } catch { /* ignore */ }
     this.el.hidden = false;
     this.isOpen = true;
     this.wasFullscreen = false;
-    if (fullscreen && document.documentElement.requestFullscreen && !document.fullscreenElement) {
-      try {
-        await this.el.requestFullscreen({ navigationUI: 'hide' });
-        this.wasFullscreen = true;
-        await new Promise(r => setTimeout(r, 350)); // let the layout settle
-      } catch (e) { /* iOS Safari etc.: fixed overlay fills the viewport */ }
-    } else if (document.fullscreenElement) this.wasFullscreen = true;
-    // keep the orientation (Android, in full screen) and the screen awake during tests
-    try { if (this.wasFullscreen && screen.orientation?.lock) await screen.orientation.lock(screen.orientation.type).catch(() => {}); } catch { /* not supported */ }
-    try { this.wake = navigator.wakeLock ? await navigator.wakeLock.request('screen') : null; } catch { this.wake = null; }
+    // listen for the start tap before anything that might be slow, so a tap is never lost
     addEventListener('keydown', this._onKey);
     this.el.addEventListener('pointerdown', this._onClick);
+    if (!window.PointerEvent) this.el.addEventListener('touchstart', this._onClick, { passive: true }); // old iOS
     document.addEventListener('fullscreenchange', this._onFs);
     this.resize();
-    this.rotated = false;
-    this.openLandscape = this.W > this.H;
+    this.clear();
+    if (fullscreen && this.el.requestFullscreen && !document.fullscreenElement) {
+      // some in-app browsers (links opened from mail / chat apps) never settle this promise: wait at most 1.5 s
+      const ok = await Promise.race([
+        this.el.requestFullscreen({ navigationUI: 'hide' }).then(() => true, () => false),
+        wait(1500).then(() => false)]);
+      if (ok && document.fullscreenElement) { this.wasFullscreen = true; await wait(350); } // let the layout settle
+    } else if (document.fullscreenElement) this.wasFullscreen = true;
+    if (!this.isOpen) return;
+    // keep the orientation (Android, in full screen) and the screen awake – best effort, never waited for
+    try { if (this.wasFullscreen && screen.orientation?.lock) screen.orientation.lock(screen.orientation.type).catch(() => {}); } catch { /* not supported */ }
+    try {
+      navigator.wakeLock?.request('screen').then((w) => { if (this.isOpen) this.wake = w; else w.release().catch(() => {}); }).catch(() => {});
+    } catch { /* not supported */ }
+    this.resize();
+    this.openLandscape = deviceLandscape();
     this.clear();
   }
 
@@ -73,6 +100,7 @@ export class Stage {
     this.hideMsg();
     removeEventListener('keydown', this._onKey);
     this.el.removeEventListener('pointerdown', this._onClick);
+    this.el.removeEventListener('touchstart', this._onClick);
     document.removeEventListener('fullscreenchange', this._onFs);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     try { screen.orientation?.unlock?.(); } catch { /* not supported */ }
